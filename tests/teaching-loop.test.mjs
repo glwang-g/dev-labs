@@ -17,10 +17,20 @@ test('teacher observes a failed exam, assigns concept practice, reviews changes,
  const teach=(action,extra={},status)=>post('/api/teaching',{action,...extra},status);
  try{
   assert.equal((await get('/api/teaching?unitId=values')).units.length,13);
-  for(let i=0;i<4;i++){const r=await route('practice');if(i===0)await route('hint');await route('answer',{questionId:r.route.question.id,answer:solve(r.route.question)});}
+  for(let i=0;i<4;i++){
+   const practice=await route('practice');
+   if(i===0)await route('hint');
+   const checked=await route('answer',{questionId:practice.route.question.id,answer:solve(practice.route.question)});
+   assert.equal(checked.route.events.at(-1).kind,'training-result');
+   assert.equal(checked.route.events.at(-1).result,undefined);
+   assert.ok(checked.route.lab.lastResult.checks.length);
+  }
   let r=await route('unit-exam'),examId=r.route.exam.id;
   r=await route('answer',{questionId:r.route.question.id,answer:'wrong'});
   let detail=await get('/api/teaching?unitId=values');assert.equal(detail.activeAssessment.index,1);assert.equal(detail.attempts.length,4);assert.equal(detail.assessments.length,0);assert.equal(detail.attempts.some(a=>a.examId===examId),false);const activeExport=await get('/api/export');assert.equal(activeExport.routeEvidence.attempts.some(a=>a.examId===examId),false);
+  const firstAttempt=detail.attempts[0];
+  assert.ok(firstAttempt.checks.length);
+  assert.deepEqual(activeExport.routeEvidence.attempts.find(attempt=>attempt.id===firstAttempt.id).checks,firstAttempt.checks);
   await teach('observe',{unitId:'values',assessmentId:examId,kind:'review',outcome:'needs-practice',help:'none',note:'不能关联还未结束的独立考核记录。'},400);
   const assignedDuring=(await teach('assign',{unitId:'values',variant:1,requiredPasses:2,reason:'观察更新表达式中求值与赋值的执行顺序。'})).result;
   await route('teacher-practice',{assignmentId:assignedDuring.id},400);

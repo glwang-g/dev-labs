@@ -10,22 +10,35 @@ async function request(url, body) {
 }
 
 const query = new URLSearchParams(location.search);
-const session = await request('/api/session');
-const principal = session.principal;
-const teacher = principal?.role === 'teacher';
-const relationships = session.relationships || [];
-const selected = relationships.find(relation => relation.status === 'active' && relation.student === query.get('learner'));
-session.learnerId = teacher ? selected?.student : null;
-session.learnerName = teacher ? selected?.studentName : null;
-useSession(session);
+async function openWorkspace() {
+  app.innerHTML = '<p class="loading" role="status">正在准备你的实验台…</p>';
+  let session;
+  try {
+    session = await request('/api/session');
+  } catch (error) {
+    app.innerHTML = `<main class="account-page">
+      <h1>暂时无法打开 DevLabs</h1><p role="alert">${esc(error.message)}</p>
+      <button id="session-retry">重新连接</button>
+    </main>`;
+    app.querySelector('#session-retry').onclick = openWorkspace;
+    return;
+  }
+  const principal = session.principal;
+  const teacher = principal?.role === 'teacher';
+  const relationships = session.relationships || [];
+  const selected = relationships.find(relation => relation.status === 'active' && relation.student === query.get('learner'));
+  session.learnerId = teacher ? selected?.student : null;
+  session.learnerName = teacher ? selected?.studentName : null;
+  useSession(session);
 
-if (!session.enabled || (principal && !query.has('account') && (!teacher || selected))) {
-  await import('./app.js');
-} else {
-  render();
+  if (!session.enabled || (principal && !query.has('account') && (!teacher || selected))) {
+    await import('./app.js');
+  } else {
+    render(session, principal, teacher, relationships);
+  }
 }
 
-function render() {
+function render(session, principal, teacher, relationships) {
   const active = relationships.filter(relation => relation.status === 'active');
   const pending = relationships.filter(relation => relation.status === 'pending');
   const register = query.get('mode') === 'register';
@@ -83,3 +96,5 @@ function render() {
     perform('/api/relationships',{action:button.dataset.relation,id:button.dataset.id},'/?account=1');
   });
 }
+
+await openWorkspace();

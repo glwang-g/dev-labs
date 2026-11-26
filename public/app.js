@@ -16,14 +16,22 @@ const deviceStore={
   setItem:(key,value)=>localStorage.setItem(prefix+key,value),
   removeItem:key=>localStorage.removeItem(prefix+key)
 };
+function readPreference(key) {
+  try { return deviceStore.getItem(key); }
+  catch { return null; }
+}
+function savePreference(key, value) {
+  try { deviceStore.setItem(key, value); }
+  catch {}
+}
 let pendingLab=accountSession.principal?.role==='teacher' ? null : new URLSearchParams(location.search).get('lab');
-let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') : pendingLab?'student':workspaceFor(deviceStore.getItem('devlabs-workspace'));
+let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') : pendingLab?'student':workspaceFor(readPreference('devlabs-workspace'));
 const workspaceViews = {student:pendingLab?'route':'club', teacher:'overview'};
 let viewController, navigating = false, pendingTeacherAssignment=null;
-let teacherUnit=deviceStore.getItem('devlabs-teacher-unit')||'values';
+let teacherUnit=readPreference('devlabs-teacher-unit')||'values';
 const workspaceDrafts = new Map();
 let clubFeedbackDraft = { note: '', requestId: null };
-let data, current = deviceStore.getItem('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
+let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
 const editableProjectFiles = ['store.cjs', 'app.cjs', 'README.md'];
@@ -129,7 +137,7 @@ async function navigateWorkspace(nextWorkspace, nextView) {
       await refresh();
       workspaceViews[workspace]=view;
       workspace=nextWorkspace;view=nextView;if(!accountSession.learnerId&&(workspace==='teacher'||view==='club'))history.replaceState(null,'',location.pathname);workspaceViews[workspace]=view;
-      deviceStore.setItem('devlabs-workspace',workspace);
+      savePreference('devlabs-workspace',workspace);
       if (leaving?.message) toast(leaving.message);
     });
   } catch(e) {toast(e.message);}
@@ -395,7 +403,7 @@ function bind() {
     };
   }
   if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route')});return;}
-  if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;deviceStore.setItem('devlabs-teacher-unit',id);}});return;}
+  if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;savePreference('devlabs-teacher-unit',id);}});return;}
   if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}
   if(view==='unit'){bindUnit();return;}
   if (view === 'pilot') {
@@ -441,16 +449,22 @@ function bind() {
   if ($('#retest')) $('#retest').onclick = () => action(async () => { await post('/api/retest', { id: current }); if (task().kind !== 'project') { draftMemory[current] = { code: task().starter, prediction: '', explanation: '', checkAnswer: '' }; await flush(); } latest = null; helpOpen = false; await refresh(); toast('延迟复测已开始，请独立完成'); });
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && pendingAdvance) { cancelAdvance(); if (data && view === 'learn') updateFlow(); } });
-async function switchTask(id) { await action(async () => { await post('/api/learning',{id,action:'enter'}); current = id; selectedFile = data.tasks.find(t => t.id === id).file || ''; latest = null; aiAnswer = ''; helpOpen = false; deviceStore.setItem('devlabs-current', id); }); showArrival('next'); }
+async function switchTask(id) { await action(async () => { await post('/api/learning',{id,action:'enter'}); current = id; selectedFile = data.tasks.find(t => t.id === id).file || ''; latest = null; aiAnswer = ''; helpOpen = false; savePreference('devlabs-current', id); }); showArrival('next'); }
 try {
   await refresh();
   if (!data.state.attempts.length && !Object.keys(data.state.drafts).length) current = data.tasks[0].id;
   const arrival = resumeJourney(data.tasks, data.state, data.state.activeTaskId || current);
-  current = arrival.taskId; deviceStore.setItem('devlabs-current', current);
+  current = arrival.taskId; savePreference('devlabs-current', current);
   selectedFile = task().file || '';
   if(view==='learn') await post('/api/learning',{id:current,action:'enter'});
   if (arrival.reason === 'complete' && view==='learn') view = 'evidence';
   render();
   if (view==='learn' && arrival.transition) showStageTransition(arrival.transition);
   else if (view === 'learn') showArrival(arrival.reason);
-} catch (e) { $('#app').innerHTML = `<p class="loading">启动失败：${esc(e.message)}。请刷新重试，并确认本机服务正在运行。</p>`; }
+} catch (e) {
+  $('#app').innerHTML = `<main class="account-page">
+    <h1>暂时无法打开工作台</h1><p role="alert">${esc(e.message)}</p>
+    <button id="workspace-retry">重新加载工作台</button>
+  </main>`;
+  $('#workspace-retry').onclick = () => location.reload();
+}

@@ -50,7 +50,10 @@ function clubObservation(project, enabled) {
       ${history.length ? `<ol>${history.slice(-15).reverse().map(entry =>
         `<li>${esc(new Date(entry.at).toLocaleTimeString('zh-CN'))} · ${esc(clubSteps[entry.step])} · ${esc(actionNames[entry.action])} · ${esc(outcomeNames[entry.outcome])}${entry.detail ? '（' + esc(entry.detail) + '）' : ''}</li>`
       ).join('')}</ol>` : '<p>暂无逐次记录。</p>'}</details>
-    ${enabled ? `<form id="club-feedback-form" class="account-form"><label>给学生的反馈<textarea name="note" class="text-field" rows="3" required maxlength="1500"></textarea></label><button class="primary">发送反馈</button></form>` : ''}
+    ${enabled ? `<form id="club-feedback-form" class="account-form"><label>给学生的反馈<textarea name="note" class="text-field" rows="3" required maxlength="1500" aria-describedby="club-feedback-status"></textarea></label><p id="club-feedback-status" role="status"></p><button class="primary">发送反馈</button></form>
+      ${project.feedback?.length ? `<details><summary>查看已发送的反馈（${project.feedback.length}）</summary>
+        <ol>${project.feedback.slice().reverse().map(item => `<li><strong>${esc(item.teacher)}</strong> · ${esc(item.note)}</li>`).join('')}</ol>
+      </details>` : ''}` : ''}
     </div></section>`;
 }
 

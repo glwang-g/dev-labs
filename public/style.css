@@ -82,7 +82,7 @@
 
 .debug-journey{display:flex;gap:12px;flex-wrap:wrap;padding:10px 0;color:#526e52;font-size:12px}.debug-journey small{flex-basis:100%;color:#73806c}.debug-workbench{margin:18px 0;border:1px solid #dce5d5;border-radius:9px;padding:14px;background:#f8fbf4;font-size:12px;line-height:1.8}.debug-test-editor>summary{font-weight:600;cursor:pointer}.debug-workbench textarea{font:11px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;width:100%;min-width:0}.debug-workbench pre{font:11px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;background:#edf2e7;padding:10px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}.trial-result{margin-top:12px;border-top:1px solid #dce5d5;padding-top:12px}.trial-freshness{color:#7b754d;font-size:11px}.retention-entry{border-top:1px solid #dfe7d9;margin-top:14px;padding-top:12px}@media(max-width:800px){.debug-workbench{padding:12px}.debug-journey{gap:8px}.debug-workbench textarea{font-size:11px}}
 
-#route-project-status:empty { display:none; }
+#route-project-status:empty, #club-feedback-status:empty { display:none; }
 .club-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.6rem; padding:0; list-style:none; margin:0 0 1rem; }
 .club-steps li { padding:.7rem .85rem; border:1px solid #d9e2d5; border-radius:8px; background:#f7f9f5; }
 .club-steps li.done { background:#e7f2e5; }

@@ -170,11 +170,21 @@ async function handle(req, res, url, principal) {
             if (!state.clubProject) throw new Error('学员尚未开始社团项目。');
             const note=String(body.note || '').trim().slice(0,1500);
             if (!note) throw new Error('请先填写反馈。');
-            const feedback=state.clubProject.feedback ||= [];
-            feedback.push({note,teacher:principal.name,at:now()});
-            state.clubProject.feedback=feedback.slice(-50);
+            if (body.requestId !== undefined && (typeof body.requestId !== 'string' ||
+              !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.requestId))) {
+              throw new Error('反馈请求编号无效。');
+            }
+            const id = body.requestId ? digest({ requestId: body.requestId, teacherId: principal.id }) : randomUUID();
+            const feedback = state.clubProject.feedback ||= [];
+            const existing = feedback.find(item => item.id === id);
+            if (existing) {
+              if (existing.note !== note) return json(res, 409, { error: '反馈内容已改变，请以新请求发送。' });
+              return json(res, 200, { saved: true, feedback: existing });
+            }
+            const sent = { id, note, teacher: principal.name, at: now() };
+            state.clubProject.feedback = [...feedback, sent].slice(-50);
             await persist();
-            return json(res,200,{saved:true});
+            return json(res, 200, { saved: true, feedback: sent });
           }
           if(url.pathname==='/api/teaching'){const result=handleTeaching(state,body,publicRoute(state.route));await persist();return json(res,200,{saved:true,result,teaching:publicTeaching(state)});}
           if (url.pathname === '/api/club-project') {

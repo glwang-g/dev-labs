@@ -22,6 +22,7 @@ const workspaceViews = {student:pendingLab?'route':'club', teacher:'overview'};
 let viewController, navigating = false, pendingTeacherAssignment=null;
 let teacherUnit=deviceStore.getItem('devlabs-teacher-unit')||'values';
 const workspaceDrafts = new Map();
+let clubFeedbackDraft = { note: '', requestId: null };
 let data, current = deviceStore.getItem('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
@@ -304,11 +305,38 @@ function bind() {
   document.querySelectorAll('[data-workspace-switch]').forEach(b=>b.onclick=()=>navigateWorkspace(b.dataset.workspaceSwitch));
   document.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => switchTask(data.tasks.find(t => t.stage === b.dataset.stage && !submitted(t).length)?.id || data.tasks.find(t => t.stage === b.dataset.stage).id));
   document.querySelectorAll('[data-task]').forEach(b => b.onclick = () => switchTask(b.dataset.task));
-  $('#club-feedback-form')?.addEventListener('submit',event=>{
-    event.preventDefault();
-    const note=new FormData(event.currentTarget).get('note');
-    action(async()=>{await post('/api/club-feedback',{note});await refresh();toast('已发送给该学生');});
-  });
+  const feedbackForm = $('#club-feedback-form');
+  if (feedbackForm) {
+    const field = feedbackForm.elements.note;
+    const feedbackStatus = feedbackForm.querySelector('#club-feedback-status');
+    field.value = clubFeedbackDraft.note;
+    feedbackStatus.textContent = clubFeedbackDraft.error || '';
+    field.oninput = () => {
+      clubFeedbackDraft = { note: field.value, requestId: null };
+      feedbackStatus.textContent = '';
+    };
+    feedbackForm.onsubmit = event => {
+      event.preventDefault();
+      if (!field.value.trim()) {
+        toast('请先填写反馈');
+        field.focus();
+        return;
+      }
+      clubFeedbackDraft.note = field.value;
+      clubFeedbackDraft.requestId ||= crypto.randomUUID();
+      action(async () => {
+        const { note, requestId } = clubFeedbackDraft;
+        const { feedback } = await post('/api/club-feedback', { note, requestId }).catch(error => {
+          clubFeedbackDraft.error = error.message;
+          throw error;
+        });
+        clubFeedbackDraft = { note: '', requestId: null };
+        const project = data.state.clubProject;
+        project.feedback = [...(project.feedback || []).filter(item => item.id !== feedback.id), feedback].slice(-50);
+        toast('已发送给该学生');
+      });
+    };
+  }
   if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route')});return;}
   if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;deviceStore.setItem('devlabs-teacher-unit',id);}});return;}
   if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}

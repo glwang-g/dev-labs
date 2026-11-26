@@ -76,7 +76,7 @@ async function initialize() {
   await persist();
   const exists = await fs.access(path.join(PROJECT, '.git')).then(() => true, () => false);
   if (!exists) {
-    for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'DevLabs Learner'], ['config', 'user.email', 'learner@devlabs.local'], ['add', '.'], ['commit', '-m', 'chore: start order service exercise']]) {
+    for (const args of [['init', '-b', 'main'], ['config', 'user.name', 'DevLabs Learner'], ['config', 'user.email', 'learner@devlabs.local'], ['add', '--', '.gitignore', ...projectFiles], ['commit', '-m', 'chore: start order service exercise']]) {
       const result = await runCommand('git', args, { cwd: PROJECT });
       if (result.code !== 0) throw new Error('练习仓库初始化失败：' + result.output);
     }
@@ -84,7 +84,16 @@ async function initialize() {
 }
 async function files() { return Object.fromEntries(await Promise.all(projectFiles.map(async f => [f, await fs.readFile(path.join(PROJECT, f), 'utf8')]))); }
 async function projectHash() { const all = await files(); return digest(Object.fromEntries(editable.map(f => [f, all[f]]))); }
-async function git(args) { return runCommand('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: PROJECT }); }
+async function git(args) {
+  return runCommand('git', [
+    '--git-dir=' + path.join(PROJECT, '.git'), '--work-tree=' + PROJECT,
+    '-c', 'core.hooksPath=/dev/null', ...args
+  ], { cwd: PROJECT });
+}
+async function projectDiff() {
+  const result = await git(['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...editable]);
+  return { ...result, revision: result.code === 0 && result.output ? digest(result.output) : null };
+}
 function taskById(id) { const task = tasks.find(t => t.id === id); if (!task) throw new Error('任务不存在'); return task; }
 function parseOutput(output) {
   for (const line of output.trim().split('\n').reverse()) { try { return JSON.parse(line); } catch {} }
@@ -293,13 +302,20 @@ async function handle(req, res, url, principal) {
             await persist(); return json(res, 200, transition);
           }
           if (url.pathname === '/api/git') {
-            const allowed = { status: ['status', '--short'], diff: ['diff', 'HEAD', '--', ...editable], log: ['log', '-5', '--oneline'], test: null, commit: null };
+            const allowed = { status: ['status', '--short'], log: ['log', '-5', '--oneline'], diff: null, test: null, commit: null };
             if (!Object.hasOwn(allowed, body.action)) throw new Error('不支持的操作');
             let result;
             if (body.action === 'test') { result = await runCommand(process.execPath, ['--permission', `--allow-fs-read=${PROJECT}`, `--allow-fs-write=${path.join(PROJECT, 'data')}`, '--allow-net', '--max-old-space-size=96', path.join(PROJECT, 'checks.cjs'), 'all'], { cwd: PROJECT, timeout: 9000 }); }
+            else if (body.action === 'diff') { result = await projectDiff(); }
             else if (body.action === 'commit') {
               const message = String(body.message || '').trim(); if (message.length < 8 || message.length > 120) throw new Error('提交说明需为 8–120 个字符');
-              await git(['add', '--', ...editable]); result = await git(['commit', '-m', message]);
+              if (Object.hasOwn(body, 'revision')) {
+                const difference = await projectDiff();
+                if (!difference.revision || difference.revision !== body.revision) {
+                  return json(res, 409, { error: '待提交的内容已经变化，请重新查看 Git 差异。' });
+                }
+              }
+              result = await git(['commit', '-m', message, '--only', '--', ...editable]);
             } else result = await git(allowed[body.action]);
             return json(res, 200, result);
           }

@@ -302,13 +302,41 @@ export function bindClub({ post, deviceStore, onRoute }) {
     timer = setTimeout(() => save().catch(report), 450);
   }
   root.addEventListener('input', edited);
-  post('/api/club-project', { action: 'open' }).then(value => {
-    if (!disposed) { project = value; paint(); restoreDraft(); }
-  }).catch(report);
+  root.innerHTML = '<p id="club-open-status" role="status">正在打开报名项目…</p><button id="club-retry" hidden>重新打开</button>';
+  const openingStatus = root.querySelector('#club-open-status');
+  const retry = root.querySelector('#club-retry');
+  async function open() {
+    retry.disabled = true;
+    openingStatus.textContent = '正在打开报名项目…';
+    try {
+      const value = await post('/api/club-project', { action: 'open' });
+      if (!disposed) {
+        project = value;
+        paint();
+        restoreDraft();
+      }
+    } catch (error) {
+      if (!disposed) {
+        openingStatus.textContent = error.message;
+        retry.hidden = false;
+      }
+    } finally {
+      retry.disabled = false;
+    }
+  }
+  retry.onclick = open;
+  open();
   return {
     async beforeLeave() {
       if (busy) throw new Error('项目正在运行，请等结果返回。');
-      await save();
+      try { await save(); }
+      catch (error) {
+        let backedUp = false;
+        try { backedUp = Boolean(pending?.raw && deviceStore.getItem(draftKey()) === pending.raw); }
+        catch {}
+        if (!backedUp) throw error;
+        return { message: '本机同步未完成。草稿已保留在当前浏览器，可回到项目继续。' };
+      }
     },
     dispose() {
       disposed = true;

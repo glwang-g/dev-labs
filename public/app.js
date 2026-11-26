@@ -123,13 +123,14 @@ async function navigateWorkspace(nextWorkspace, nextView) {
   if(nextWorkspace===workspace&&nextView===view) return;
   navigating=true;
   try {
-    await viewController?.beforeLeave();
+    const leaving = await viewController?.beforeLeave();
     rememberWorkspaceDraft();
     await action(async()=>{
       await refresh();
       workspaceViews[workspace]=view;
       workspace=nextWorkspace;view=nextView;if(!accountSession.learnerId&&(workspace==='teacher'||view==='club'))history.replaceState(null,'',location.pathname);workspaceViews[workspace]=view;
       deviceStore.setItem('devlabs-workspace',workspace);
+      if (leaving?.message) toast(leaving.message);
     });
   } catch(e) {toast(e.message);}
   finally {navigating=false;}
@@ -326,7 +327,7 @@ function review() {
 function render() {
   viewController?.dispose();viewController=null;
   view=workspacePage(workspace,view);
-  $('#app').innerHTML = layout(view === 'club' ? '<div id="club-root" aria-live="polite">正在打开报名项目…</div>' : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
+  $('#app').innerHTML = layout(view === 'club' ? '<div id="club-root"></div>' : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
   bind();
   restoreWorkspaceDraft();
   if (running) document.querySelectorAll('button').forEach(b => b.disabled = true);

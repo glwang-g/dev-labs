@@ -63,6 +63,28 @@ test('S2 persists files, serves actual HTTP, requires a clean commit and capture
   const review = await api('review', { attemptId: done.data.attemptId, verdict: 'confirmed', note: '现场追问确认能够解释过滤规则，并独立修改边界测试。' }); assert.equal(review.status, 200);
   const exported = await api('export'); assert.ok(exported.data.state.reviews[done.data.attemptId]); assert.ok(exported.data.project['store.cjs']);
 });
+test('S2 saves reject stale editor contents without overwriting local file changes', async () => {
+  const file = 'store.cjs';
+  const { project, projectPath } = (await api('state')).data;
+  const original = project[file];
+  const fromEditor = original + '\n// external editor save';
+  const filePath = path.join(projectPath, file);
+  await fs.writeFile(filePath, fromEditor);
+  try {
+    for (const content of [original, original + '\n// browser edit']) {
+      const response = await api('file', { file, content, baseContent: original });
+      assert.equal(response.status, 409);
+      assert.match(response.data.error, /已在别处修改/);
+      assert.equal(await fs.readFile(filePath, 'utf8'), fromEditor);
+    }
+    assert.equal((await api('file', { file, content: fromEditor, baseContent: original })).status, 200);
+    const combined = fromEditor + '\n// merged in browser';
+    assert.equal((await api('file', { file, content: combined, baseContent: fromEditor })).status, 200);
+    assert.equal(await fs.readFile(filePath, 'utf8'), combined);
+  } finally {
+    await fs.writeFile(filePath, original);
+  }
+});
 test('local origin and method restrictions, retest date and unconfigured AI are enforced', async () => {
   const response = await fetch(origin + '/api/draft', { method: 'POST', headers: { origin: 'https://evil.invalid', 'content-type': 'application/json' }, body: '{}' }); assert.equal(response.status, 403);
   assert.equal((await fetch(origin + '/api/draft', { method: 'POST', body: '{}' })).status, 415);

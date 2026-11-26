@@ -222,9 +222,18 @@ async function handle(req, res, url, principal) {
           }
           if (url.pathname === '/api/file') {
             if (!editable.includes(body.file) || typeof body.content !== 'string' || body.content.length > 24000) throw new Error('文件或内容不符合范围');
-            const oldContent=await fs.readFile(path.join(PROJECT,body.file),'utf8');
-            if(oldContent!==body.content) for(const task of tasks.filter(t=>t.kind==='project')) if(state.machines?.[task.id])moveTask(task.id,'edit');
-            await fs.writeFile(path.join(PROJECT, body.file), body.content);await persist(); return json(res, 200, { saved: true });
+            const file = path.join(PROJECT, body.file);
+            const oldContent = await fs.readFile(file, 'utf8');
+            if (oldContent === body.content) return json(res, 200, { saved: true });
+            if (Object.hasOwn(body, 'baseContent') && oldContent !== body.baseContent) {
+              return json(res, 409, { error: body.file + ' 已在别处修改。请刷新后比较磁盘版本和浏览器草稿。' });
+            }
+            await fs.writeFile(file, body.content);
+            for (const task of tasks.filter(t => t.kind === 'project')) {
+              if (state.machines?.[task.id]) moveTask(task.id, 'edit');
+            }
+            await persist();
+            return json(res, 200, { saved: true });
           }
           if (url.pathname === '/api/hint') {
             const task = taskById(body.id);

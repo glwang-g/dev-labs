@@ -70,8 +70,9 @@ function markup(project) {
     : `<h2 tabindex="-1" id="club-task-title">${esc(tasks[step])}</h2>
       <p id="club-save-status" class="muted" role="status">草稿会自动保存</p>
       <div id="club-draft-conflict" class="callout amber" hidden>
-        <p>本机项目和浏览器草稿都发生了变化。请选择要继续编辑的内容。</p>
-        <div class="actions"><button type="button" id="club-restore-draft">恢复浏览器草稿</button><button type="button" id="club-keep-saved">保留本机项目</button></div>
+        <p>以下内容在两处都有改动。选择其中一份，其他字段的改动会一起保留。</p>
+        <div id="club-conflict-comparison"></div>
+        <div class="actions"><button type="button" id="club-restore-draft">冲突处用浏览器版本</button><button type="button" id="club-keep-saved">冲突处用本机版本</button></div>
       </div>
       ${step === 0 ? `<p>活动上限 2 人，已有阿青报名。小林应该能报上最后一个名额。</p>
         ${activityMarkup(project.preview)}<p id="club-preview-status" class="muted">${result ? '这是上次检查时“小林报名”的实际输出。' : '这是小林报名之前的名单。'}</p>
@@ -167,6 +168,28 @@ export function bindClub({ post, deviceStore, onRoute }) {
     if (!editor) edited();
   }
 
+  function compareDrafts(base, browser) {
+    const localVersion = { ...savedBody, form: { ...savedBody.form } };
+    const browserVersion = { ...savedBody, form: { ...savedBody.form } };
+    const differences = [];
+    function merge(label, original, local, edited) {
+      if (typeof edited !== 'string' || edited === local || edited === original) return [local, local];
+      if (local === original) return [edited, edited];
+      differences.push({ label, local, edited });
+      return [local, edited];
+    }
+    if (typeof savedBody.code === 'string') {
+      [localVersion.code, browserVersion.code] = merge('报名规则 signup.cjs', base?.code, savedBody.code, browser.code);
+    }
+    for (const field of root.querySelectorAll('[name]')) {
+      const label = field.closest('label')?.querySelector('.field-label')?.textContent || field.name;
+      [localVersion.form[field.name], browserVersion.form[field.name]] = merge(
+        label, base?.form?.[field.name], savedBody.form[field.name], browser.form[field.name]
+      );
+    }
+    return { differences, localVersion, browserVersion };
+  }
+
   function restoreDraft() {
     if (project.step >= 3) return;
     savedBody = collect();
@@ -176,17 +199,31 @@ export function bindClub({ post, deviceStore, onRoute }) {
       value = JSON.parse(raw);
     } catch { return; }
     if (value?.body?.step !== project.step || !value.body.form) return;
-    if (JSON.stringify(value.body) === JSON.stringify(savedBody)) {
+    function useVersion(version) {
+      if (JSON.stringify(version) !== JSON.stringify(savedBody)) {
+        applyDraft(version);
+        return;
+      }
       clearBackup(raw);
       status('已保存到本机');
-      return;
     }
     if (JSON.stringify(value.base) === JSON.stringify(savedBody)) {
-      applyDraft(value.body);
+      useVersion(value.body);
+      return;
+    }
+    const { differences, localVersion, browserVersion } = compareDrafts(value.base, value.body);
+    if (!differences.length) {
+      useVersion(localVersion);
       return;
     }
     conflict = true;
     const panel = root.querySelector('#club-draft-conflict');
+    panel.querySelector('#club-conflict-comparison').innerHTML = differences.map(({ label, local, edited }) =>
+      `<details><summary>${esc(label)}</summary>
+        <div class="club-draft-sides"><div><strong>本机版本</strong><pre>${esc(local || '（空）')}</pre></div>
+        <div><strong>浏览器版本</strong><pre>${esc(edited || '（空）')}</pre></div></div>
+      </details>`
+    ).join('');
     panel.hidden = false;
     const controls = root.querySelectorAll('[data-club-action], input, textarea');
     controls.forEach(element => element.disabled = true);
@@ -195,11 +232,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
       conflict = false;
       panel.hidden = true;
       controls.forEach(element => element.disabled = false);
-      if (restore) applyDraft(value.body);
-      else {
-        clearBackup(raw);
-        status('已保存到本机');
-      }
+      useVersion(restore ? browserVersion : localVersion);
       (root.querySelector('#club-code') || root.querySelector('[name]'))?.focus();
     }
     panel.querySelector('#club-restore-draft').onclick = () => resolveConflict(true);

@@ -4,6 +4,12 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[char]);
 
+const regressionProblems = {
+  missing: '仓库中缺少 regression.json。',
+  changed: '仓库中的 regression.json 与第二关确认的反例不同。',
+  invalid: '仓库中的 regression.json 不是有效的 JSON。'
+};
+
 function activityMarkup(activity) {
   if (!activity || !Array.isArray(activity.confirmed) || !Array.isArray(activity.waiting)) {
     return '<p>程序没有返回可显示的报名名单，请检查运行结果。</p>';
@@ -81,6 +87,11 @@ function markup(project) {
           <button data-club-action="trial">试运行反例</button>
         </fieldset>${project.regression ? '<p class="muted">仓库中已有一组反例。只有通过试运行的新反例才会替换它。</p>' : ''}${trialMarkup(project.trial)}`
       : `<p>在同一仓库跑回归、检查改动，并写下别人可以照做的复查步骤。</p>
+        ${project.regressionIssue ? `<div class="callout amber">
+          <p>${esc(regressionProblems[project.regressionIssue])}</p>
+          <button data-club-action="restore-regression">恢复已确认的回归反例</button>
+        </div>` : ''}
+        ${project.regressionBackup ? `<details><summary>回归文件备份位置</summary><p class="path">${esc(project.regressionBackup)}</p></details>` : ''}
         <div class="actions"><button data-club-action="validate">运行回归检查</button><button data-club-action="diff">查看 Git 差异</button></div>
         ${project.diff !== undefined ? `<pre class="terminal">${esc(project.diff || '没有代码差异。')}</pre>` : ''}
         <div class="club-fields">${field('summary','改了什么',project.deliveryDraft,'',250)}
@@ -227,6 +238,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
 
   async function perform(action, preview) {
     if (busy || conflict) return;
+    if (action === 'restore-regression' && project.regressionIssue !== 'missing' &&
+        !confirm('将恢复第二关确认的反例，并把当前回归文件备份到练习仓库外。继续吗？')) return;
     clearTimeout(timer);
     const body = collect(), step = project.step;
     root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = true);
@@ -242,7 +255,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
       if (disposed) return;
       paint();
       savedBody = collect();
-      status('已保存到本机');
+      status(action === 'restore-regression' ? '已恢复回归反例，请重新运行回归检查' : '已保存到本机');
       if (project.step !== step) {
         const heading = root.querySelector('#club-task-title') || root.querySelector('h2');
         heading.tabIndex = -1;
@@ -254,7 +267,10 @@ export function bindClub({ post, deviceStore, onRoute }) {
           checked.tabIndex = -1;
           checked.focus({ preventScroll: true });
           checked.scrollIntoView({ block: 'nearest' });
-        } else root.querySelector('[data-club-action="' + action + '"]')?.focus({ preventScroll: true });
+        } else {
+          const focusAction = action === 'restore-regression' ? 'validate' : action;
+          root.querySelector('[data-club-action="' + focusAction + '"]')?.focus({ preventScroll: true });
+        }
       }
     } catch (error) {
       report(error);

@@ -125,6 +125,25 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.deepEqual(replacement.regression.expected.waiting, ['丙']);
     assert.equal((await api('next', { step: 1 })).step, 2);
     assert.match((await api('diff', { step: 2 })).diff, /regression\.json/);
+    const regressionPath = path.join(cwd, 'regression.json');
+    const canonicalRegression = await fs.readFile(regressionPath, 'utf8');
+    await fs.unlink(regressionPath);
+    assert.equal((await api('open')).regressionIssue, 'missing');
+    await api('validate', { step: 2 }, 400);
+    const regenerated = await api('restore-regression', { step: 2 });
+    assert.equal(regenerated.regressionIssue, null);
+    assert.equal(regenerated.regressionBackup, undefined);
+    assert.equal(await fs.readFile(regressionPath, 'utf8'), canonicalRegression);
+    for (const [contents, issue] of [['{', 'invalid'], ['{"external":true}', 'changed']]) {
+      await fs.writeFile(regressionPath, contents);
+      assert.equal((await api('open')).regressionIssue, issue);
+      assert.equal(await fs.readFile(regressionPath, 'utf8'), contents);
+      const restoredRegression = await api('restore-regression', { step: 2 });
+      assert.equal(restoredRegression.regressionIssue, null);
+      assert.equal(path.dirname(restoredRegression.regressionBackup), path.join(path.dirname(cwd), 'club-regression-backups'));
+      assert.equal(await fs.readFile(restoredRegression.regressionBackup, 'utf8'), contents);
+      assert.equal(await fs.readFile(regressionPath, 'utf8'), canonicalRegression);
+    }
     const delivery = { summary: '修复报名边界和候补递补', reproduction: '用满员活动取消乙并核对丙转正。' };
     await api('save', { step: 2, form: delivery });
     assert.deepEqual((await api('open')).deliveryDraft, delivery);

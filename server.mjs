@@ -235,7 +235,10 @@ async function handle(req, res, url, principal) {
             const oldContent = await fs.readFile(file, 'utf8');
             if (oldContent === body.content) return json(res, 200, { saved: true });
             if (Object.hasOwn(body, 'baseContent') && oldContent !== body.baseContent) {
-              return json(res, 409, { error: body.file + ' 已在别处修改。请刷新后比较磁盘版本和浏览器草稿。' });
+              return json(res, 409, {
+                error: body.file + ' 已在别处修改。请刷新后比较磁盘版本和浏览器草稿。',
+                currentContent: oldContent
+              });
             }
             await fs.writeFile(file, body.content);
             for (const task of tasks.filter(t => t.kind === 'project')) {

@@ -13,6 +13,9 @@ export function bindRoute({assignmentId=null,labId=null}={}){
  let busy=false,current,project,filename='store.cjs',timer,draftTimer,draftQueue=Promise.resolve(),disposed=false,teaching={observations:[],assignments:[]};
  const host=document.querySelector('#route-root');
  const attached=()=>!disposed&&host?.isConnected;
+ const projectStatus = () => host.querySelector('#route-project-status');
+ const canLeaveProjectDraft = () => current?.question?.kind === 'project' && !current.question.assignmentId &&
+  !(current.exam && !current.exam.finished && !current.exam.paused);
  let projectConflict;
  const draftKey = question => (accountSession.enabled ? accountSession.principal.id + ':' : '') + 'devlabs-route-draft:' + question.id;
  function readDraft(key) {
@@ -81,14 +84,19 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   clearTimeout(timer);
   clearTimeout(draftTimer);
   busy = true;
+  const problem = projectStatus() || host.querySelector('#route-error');
+  if (problem) problem.textContent = '';
   host.setAttribute('aria-busy', 'true');
   const controls = [...host.querySelectorAll('button,input,textarea,select')].map(el => ({el, disabled:el.disabled}));
   controls.forEach(({el}) => el.disabled = true);
   try {
    await work();
   } catch (error) {
-   const box = host.querySelector('#route-error');
-   if (box) box.textContent = error.message;
+   const box = projectStatus() || host.querySelector('#route-error');
+   if (box) {
+    box.textContent = error.message;
+    projectStatus()?.focus();
+   }
    if (action === 'debug-test') {
     const debugError = host.querySelector('#debug-test-error');
     if (debugError) debugError.textContent = error.message;
@@ -103,8 +111,10 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   return routeAction(async () => {
    await draftQueue.catch(()=>{});
    if (action !== 'resume') await persistDraft();
+   let preservedFile;
    if (['answer','hint','practice','unit-exam','stage-exam','select','teacher-practice','diagnostic-start','exam-pause'].includes(action)) {
-    await saveFile();
+    const changingLab = ['practice','unit-exam','stage-exam','select','teacher-practice','diagnostic-start'].includes(action);
+    preservedFile = await saveFile({allowConflict:changingLab && canLeaveProjectDraft()});
    }
    const response = await apiFetch('/api/route', {
     method:'POST',
@@ -117,7 +127,8 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    project = data.project;
    teaching = data.teaching || teaching;
    if (!attached()) return;
-   draw(data.feedback);
+   const saved = preservedFile ? preservedFile + ' 已在别处更新，原草稿已保存。' : '';
+   draw([saved, data.feedback].filter(Boolean).join(' '));
    if (action === 'debug-test') {
     const panel = host.querySelector('.debug-test-editor');
     if (panel) panel.open = true;
@@ -133,7 +144,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    }
   }, action);
  }
- async function saveFile(){
+ async function saveFile({allowConflict = false} = {}){
   const input = host.querySelector('#route-code');
   if (!project || current?.question?.kind !== 'project' || !input) return;
   const file = filename;
@@ -145,7 +156,16 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    headers:{'content-type':'application/json'},
    body:JSON.stringify({file, content, baseContent})
   });
-  if (!r.ok) throw new Error((await r.json()).error);
+  if (!r.ok) {
+   const result = await r.json();
+   if (allowConflict && r.status === 409 && typeof result.currentContent === 'string') {
+    project[file] = result.currentContent;
+    showProjectFile();
+    editor?.clear();
+    return file;
+   }
+   throw new Error(result.error);
+  }
   project[file] = content;
  }
  function drive(){
@@ -184,7 +204,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    filename = projectFiles.includes(lastFile) ? lastFile : q.projectMode === 'api' ? 'app.cjs' : q.projectMode === 'all' ? 'README.md' : 'store.cjs';
   }
   history.replaceState(null,'',location.pathname+'?lab='+encodeURIComponent(r.lab.id));
-  document.querySelector('#route-root').innerHTML=`${studentFeedbackMarkup(teaching,exam)}${r.debugContentNotice&&r.selected==='debug'?'<p class="callout amber">'+esc(r.debugContentNotice)+'</p>':''}${r.contentNotice&&r.selected==='aggregate'?'<p class="callout amber">'+esc(r.contentNotice)+'</p>':''}${r.lab.legacy?'<div class="callout amber">当前是旧版练习，原题和草稿继续保留。<button data-lab-open="'+r.lab.replacementId+'">进入新版练习 →</button></div>':''}${r.lab.returnTo&&!exam?'<div class="lab-entry actions"><button data-lab-open="'+r.lab.returnTo+'">← 返回刚才的 Lab</button><span class="muted">原现场已保存</span></div>':''}${r.exam?.finished&&r.exam.status==='unassessed'?'<p class="callout amber">本次考核已交卷，存在自动无法评估的项目，等待教师核对；未将这些项目记为答错。</p>':''}${r.exam&&!r.exam.finished&&r.exam.paused?'<div class="callout amber lab-entry">考核已保存，可以自由探索。<button data-route="exam-resume">恢复原考核 →</button></div>':''}<div class="stages">${['S0','S1','S2'].map(stage=>{const remaining=r.units.filter(u=>u.stage===stage&&!u.passed).length;const unavailable=Boolean(exam||remaining);const reason=exam?'请先完成或保存并离开当前考核。':remaining?`本阶段还有 ${remaining} 个单元未通过独立考核。先完成各单元的练习与独立考核。`:'已满足条件，可以参加阶段综合考核。';return `<section class="stage ${r.stages[stage]?.passed?'completed':'in-progress'}"><h3>${stage} · ${stage==='S0'?'程序认知':stage==='S1'?'语言应用':'工程基础'}</h3><p>${r.stages[stage]?.passed?(r.stages[stage]?.verificationSource==='manual'?'人工核对确认通过':'综合考核通过'):r.stages[stage]?.contentUpdated?'内容已更新，待完成新版验证':'等待综合考核'}</p><span class="stage-exam-control"><button data-stage-exam="${stage}" aria-disabled="${unavailable}" aria-describedby="${unavailable?'stage-tooltip-'+stage:'stage-reason-'+stage}">阶段综合考核</button>${unavailable?`<span id="stage-tooltip-${stage}" class="stage-tooltip" role="tooltip" hidden>${esc(reason)}</span>`:''}</span><p id="stage-reason-${stage}" class="stage-requirement">${esc(unavailable?exam?'当前考核尚未结束，可先完成或保存离开。':`还有 ${remaining} 个单元未通过独立考核`:'本阶段单元均已通过，可以开始')}</p></section>`;}).join('')}</div><div class="work-grid"><aside class="panel route-map"><div class="panel-head">能力地图 · 自由进入</div>${r.units.map(x=>`<button class="mission ${x.passed?'completed':x.id===r.selected?'in-progress':''}" data-route-select="${x.id}" ${exam?'disabled':''}><span><strong>${x.stage} · ${esc(x.title)}</strong><span class="mission-sub">${x.passed?(x.verificationSource==='manual'?'人工核对确认':'单元考核通过'):`训练 ${x.trained.length}/${x.trainingCount}`}</span></span></button>`).join('')}</aside><section class="panel"><div class="task-header"><p class="eyebrow">${esc(u.stage)} · ${esc(u.title)}</p><h2>${esc(r.lab.title)}</h2><p>${esc(u.goal)}</p><p>${u.needs?`需完成 ${u.needs} 个补练任务`:'训练、独立考核与综合考核分别记录。'}</p>${labTabsMarkup(r)}${labActionsMarkup(r)}</div><div class="below-body"><p id="route-error" role="alert"></p>${feedback?`<div class="callout">${esc(feedback)}</div>`:''}${!exam?labEntryMarkup(r):'<div class="actions"><button data-route="exam-pause">保存并离开考核</button></div>'}${!q&&r.lab.lastResult&&!exam?`<details><summary>回看上次代码与答案</summary>${r.lab.lastResult.code?'<pre class="terminal">'+esc(r.lab.lastResult.code)+'</pre>':''}<p>作答：${esc(r.lab.lastResult.answer??'工程验收')}</p></details>`:''}${!q&&!exam?runFeedbackMarkup(r.lab.lastResult):''}${exam?`<p class="badge">${r.exam.target==='stage'?'阶段综合':'单元独立'}考核 ${r.exam.index+1}/${r.exam.total} · 提示关闭</p>`:''}${q?`${q.assignmentId?'<p class="badge">教师指定补练 · '+esc(teaching.assignments.find(a=>a.id===q.assignmentId)?.concept)+'</p>':''}${q.unitId==='validation'&&q.contentRevision<2?'<p class="muted">当前原题沿用旧版验收，草稿保留；完成后可用新题验证增强边界。</p>':''}${debugJourneyMarkup(q)}${questionReferenceMarkup(q,exam)}${q.kind==='project'?`<p class="muted">真实订单练习工程。先保存文件，再运行验收。考核模式会增加健康检查与按客户筛选需求。</p><div class="file-tabs">${projectFiles.map(f=>`<button data-route-file="${f}" class="${f===filename?'active':''}">${f}</button>`).join('')}</div>`:''}${q.kind==='choice'?q.options.map((o,i)=>`<label class="check-option"><input type="radio" name="route-choice" value="${i}">${esc(o)}</label>`).join(''):`${q.kind==='predict'?`<pre class="terminal">${esc(q.code)}</pre>`:`<textarea id="route-code" class="text-field" rows="14" spellcheck="false">${esc(q.kind==='project'?project?.[filename]||'':q.code)}</textarea>`}${q.kind==='predict'?'<label class="field-label">预测输出<input id="route-answer" class="text-field"></label>':''}`}<div class="actions">${q.kind==='project'?'<button id="route-save">保存当前文件</button><button id="route-git">查看 Git 差异</button>':''}<button id="route-submit" class="primary">${exam?'确认作答，继续考核':'运行并检查'}</button>${exam?'':'<button data-route="hint">'+(q.debugTools?'提示（'+Math.min(q.debugTools.hintLevel+1,3)+'/3）':'提示')+'</button>'}</div>${q.kind==='project'?'<pre id="route-ops" class="terminal" tabindex="-1" hidden></pre><form id="route-commit-form" hidden><label><span class="field-label">提交说明</span><input id="route-commit" class="text-field" required minlength="8" maxlength="120"></label><div class="actions"><button type="submit">创建 Git 提交</button></div></form>':''}${!exam?runFeedbackMarkup(r.lab.lastResult,{locate:q.kind==='function'}):''}${debugWorkbenchMarkup(q,r.lab)}${questionDetailsMarkup(q,exam)}`:'<p>可以独立探索本 Lab。训练覆盖后开放单元考核，阶段达标另有综合验证。</p>'}${!exam&&r.lab.savedDrafts.length?`<details><summary>回看此前草稿（${r.lab.savedDrafts.length}）</summary>${r.lab.savedDrafts.map(d=>'<p>'+esc(d.file||d.reason||'原题草稿')+'</p><pre class="terminal">'+esc(d.code)+'</pre>').join('')}</details>`:''}<details><summary>路线学习日志</summary>${r.events.slice(-20).reverse().map(e=>`<p>${esc(e.kind)} · ${esc(e.unitId||e.stage||'')} · ${esc(e.at)}</p>`).join('')}</details><p class="muted">本路线定义初级工程训练范围，不作就业保证；完整数据库、部署与多人协作仍属于后续训练。</p></div></section></div>`;
+  document.querySelector('#route-root').innerHTML=`${studentFeedbackMarkup(teaching,exam)}${r.debugContentNotice&&r.selected==='debug'?'<p class="callout amber">'+esc(r.debugContentNotice)+'</p>':''}${r.contentNotice&&r.selected==='aggregate'?'<p class="callout amber">'+esc(r.contentNotice)+'</p>':''}${r.lab.legacy?'<div class="callout amber">当前是旧版练习，原题和草稿继续保留。<button data-lab-open="'+r.lab.replacementId+'">进入新版练习 →</button></div>':''}${r.lab.returnTo&&!exam?'<div class="lab-entry actions"><button data-lab-open="'+r.lab.returnTo+'">← 返回刚才的 Lab</button><span class="muted">原现场已保存</span></div>':''}${r.exam?.finished&&r.exam.status==='unassessed'?'<p class="callout amber">本次考核已交卷，存在自动无法评估的项目，等待教师核对；未将这些项目记为答错。</p>':''}${r.exam&&!r.exam.finished&&r.exam.paused?'<div class="callout amber lab-entry">考核已保存，可以自由探索。<button data-route="exam-resume">恢复原考核 →</button></div>':''}<div class="stages">${['S0','S1','S2'].map(stage=>{const remaining=r.units.filter(u=>u.stage===stage&&!u.passed).length;const unavailable=Boolean(exam||remaining);const reason=exam?'请先完成或保存并离开当前考核。':remaining?`本阶段还有 ${remaining} 个单元未通过独立考核。先完成各单元的练习与独立考核。`:'已满足条件，可以参加阶段综合考核。';return `<section class="stage ${r.stages[stage]?.passed?'completed':'in-progress'}"><h3>${stage} · ${stage==='S0'?'程序认知':stage==='S1'?'语言应用':'工程基础'}</h3><p>${r.stages[stage]?.passed?(r.stages[stage]?.verificationSource==='manual'?'人工核对确认通过':'综合考核通过'):r.stages[stage]?.contentUpdated?'内容已更新，待完成新版验证':'等待综合考核'}</p><span class="stage-exam-control"><button data-stage-exam="${stage}" aria-disabled="${unavailable}" aria-describedby="${unavailable?'stage-tooltip-'+stage:'stage-reason-'+stage}">阶段综合考核</button>${unavailable?`<span id="stage-tooltip-${stage}" class="stage-tooltip" role="tooltip" hidden>${esc(reason)}</span>`:''}</span><p id="stage-reason-${stage}" class="stage-requirement">${esc(unavailable?exam?'当前考核尚未结束，可先完成或保存离开。':`还有 ${remaining} 个单元未通过独立考核`:'本阶段单元均已通过，可以开始')}</p></section>`;}).join('')}</div><div class="work-grid"><aside class="panel route-map"><div class="panel-head">能力地图 · 自由进入</div>${r.units.map(x=>`<button class="mission ${x.passed?'completed':x.id===r.selected?'in-progress':''}" data-route-select="${x.id}" ${exam?'disabled':''}><span><strong>${x.stage} · ${esc(x.title)}</strong><span class="mission-sub">${x.passed?(x.verificationSource==='manual'?'人工核对确认':'单元考核通过'):`训练 ${x.trained.length}/${x.trainingCount}`}</span></span></button>`).join('')}</aside><section class="panel"><div class="task-header"><p class="eyebrow">${esc(u.stage)} · ${esc(u.title)}</p><h2>${esc(r.lab.title)}</h2><p>${esc(u.goal)}</p><p>${u.needs?`需完成 ${u.needs} 个补练任务`:'训练、独立考核与综合考核分别记录。'}</p>${labTabsMarkup(r)}${labActionsMarkup(r)}</div><div class="below-body"><p id="route-error" role="alert"></p>${feedback?`<div class="callout">${esc(feedback)}</div>`:''}${!exam?labEntryMarkup(r):'<div class="actions"><button data-route="exam-pause">保存并离开考核</button></div>'}${!q&&r.lab.lastResult&&!exam?`<details><summary>回看上次代码与答案</summary>${r.lab.lastResult.code?'<pre class="terminal">'+esc(r.lab.lastResult.code)+'</pre>':''}<p>作答：${esc(r.lab.lastResult.answer??'工程验收')}</p></details>`:''}${!q&&!exam?runFeedbackMarkup(r.lab.lastResult):''}${exam?`<p class="badge">${r.exam.target==='stage'?'阶段综合':'单元独立'}考核 ${r.exam.index+1}/${r.exam.total} · 提示关闭</p>`:''}${q?`${q.assignmentId?'<p class="badge">教师指定补练 · '+esc(teaching.assignments.find(a=>a.id===q.assignmentId)?.concept)+'</p>':''}${q.unitId==='validation'&&q.contentRevision<2?'<p class="muted">当前原题沿用旧版验收，草稿保留；完成后可用新题验证增强边界。</p>':''}${debugJourneyMarkup(q)}${questionReferenceMarkup(q,exam)}${q.kind==='project'?`<p class="muted">真实订单练习工程。先保存文件，再运行验收。考核模式会增加健康检查与按客户筛选需求。</p><div class="file-tabs">${projectFiles.map(f=>`<button data-route-file="${f}" class="${f===filename?'active':''}">${f}</button>`).join('')}</div>`:''}${q.kind==='choice'?q.options.map((o,i)=>`<label class="check-option"><input type="radio" name="route-choice" value="${i}">${esc(o)}</label>`).join(''):`${q.kind==='predict'?`<pre class="terminal">${esc(q.code)}</pre>`:`<textarea id="route-code" class="text-field" rows="14" spellcheck="false">${esc(q.kind==='project'?project?.[filename]||'':q.code)}</textarea>`}${q.kind==='predict'?'<label class="field-label">预测输出<input id="route-answer" class="text-field"></label>':''}`}<div class="actions">${q.kind==='project'?'<button id="route-save">保存当前文件</button><button id="route-git">查看 Git 差异</button>':''}<button id="route-submit" class="primary">${exam?'确认作答，继续考核':'运行并检查'}</button>${exam?'':'<button data-route="hint">'+(q.debugTools?'提示（'+Math.min(q.debugTools.hintLevel+1,3)+'/3）':'提示')+'</button>'}</div>${q.kind==='project'?'<p id="route-project-status" role="status" tabindex="-1"></p><pre id="route-ops" class="terminal" tabindex="-1" hidden></pre><form id="route-commit-form" hidden><label><span class="field-label">提交说明</span><input id="route-commit" class="text-field" required minlength="8" maxlength="120"></label><div class="actions"><button type="submit">创建 Git 提交</button></div></form>':''}${!exam?runFeedbackMarkup(r.lab.lastResult,{locate:q.kind==='function'}):''}${debugWorkbenchMarkup(q,r.lab)}${questionDetailsMarkup(q,exam)}`:'<p>可以独立探索本 Lab。训练覆盖后开放单元考核，阶段达标另有综合验证。</p>'}${!exam&&r.lab.savedDrafts.length?`<details><summary>回看此前草稿（${r.lab.savedDrafts.length}）</summary>${r.lab.savedDrafts.map(d=>'<p>'+esc(d.file||d.reason||'原题草稿')+'</p><pre class="terminal">'+esc(d.code)+'</pre>').join('')}</details>`:''}<details><summary>路线学习日志</summary>${r.events.slice(-20).reverse().map(e=>`<p>${esc(e.kind)} · ${esc(e.unitId||e.stage||'')} · ${esc(e.at)}</p>`).join('')}</details><p class="muted">本路线定义初级工程训练范围，不作就业保证；完整数据库、部署与多人协作仍属于后续训练。</p></div></section></div>`;
   if (q) {
    const key = draftKey(q);
    const saved = latestDraft(r.lab.draft?.questionId === q.id ? r.lab.draft : null, readDraft(key)) || {};
@@ -246,7 +266,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    tab.onclick = () => routeAction(async () => {
     if (tab.dataset.routeFile === filename) return;
     await persistDraft();
-    await saveFile();
+    const preservedFile = await saveFile({allowConflict:canLeaveProjectDraft()});
     filename = tab.dataset.routeFile;
     showProjectFile();
     editor?.clear();
@@ -256,6 +276,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
     for (const button of host.querySelectorAll('[data-route-file]')) {
      button.classList.toggle('active', button.dataset.routeFile === filename);
     }
+    if (preservedFile) projectStatus().textContent = preservedFile + ' 已在别处更新，原草稿已保存。';
    });
   }
   const submit=document.querySelector('#route-submit');if(submit)submit.onclick=async()=>{try{if(q.debugTools&&!q.debugTools.hasCounterexample){const panel=document.querySelector('.debug-test-editor');if(panel)panel.open=true;document.querySelector('#debug-test-error').textContent='先试运行一个预期正确、能暴露初始缺陷的反例。';document.querySelector('#debug-test-args').focus();return;}const answer=q.kind==='choice'?document.querySelector('[name=route-choice]:checked')?.value:document.querySelector('#route-answer')?.value;if(['predict','choice'].includes(q.kind)&&answer==null||q.kind==='predict'&&!answer.trim()){document.querySelector('#route-error').textContent='请先填写答案';return;}await request('answer',{questionId:q.id,answer,code:document.querySelector('#route-code')?.value});}catch(e){document.querySelector('#route-error').textContent=e.message;}};
@@ -263,7 +284,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   if (save) save.onclick = () => routeAction(async () => {
    await persistDraft();
    await saveFile();
-   host.querySelector('#route-error').textContent = '文件已保存';
+   projectStatus().textContent = '文件已保存';
   });
   const diffButton = host.querySelector('#route-git');
   if (diffButton) {
@@ -320,5 +341,5 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   }
  }
  request('resume').then(()=>{if(assignmentId&&attached())return request('teacher-practice',{assignmentId});if(labId&&attached()&&current.lab.id!==labId)return request('select',{labId});if(attached()&&current&&!current.question&&!(current.exam&&!current.exam.finished&&!current.exam.paused)&&!current.lab.completed&&!['pending','active'].includes(current.lab.entry.status))request('practice',{labId:current.lab.id});});
- return {async beforeLeave(){if(busy)throw new Error('当前操作正在保存，请稍后切换。');clearTimeout(timer);clearTimeout(draftTimer);await persistDraft();host?.querySelector('.auto-next')?.remove();if(project&&document.querySelector('#route-code'))await saveFile();},dispose(){disposed=true;disposeStageHints();disposeReference();disposeFeedback();disposeDebug();editor?.dispose();editor=null;clearTimeout(timer);clearTimeout(draftTimer);}};
+ return {async beforeLeave(){if(busy)throw new Error('当前操作正在保存，请稍后切换。');clearTimeout(timer);clearTimeout(draftTimer);await persistDraft();host?.querySelector('.auto-next')?.remove();if(project&&host.querySelector('#route-code'))await saveFile({allowConflict:canLeaveProjectDraft()});},dispose(){disposed=true;disposeStageHints();disposeReference();disposeFeedback();disposeDebug();editor?.dispose();editor=null;clearTimeout(timer);clearTimeout(draftTimer);}};
 }

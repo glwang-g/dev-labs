@@ -91,6 +91,7 @@ test('S2 saves reject stale editor contents without overwriting local file chang
       const response = await api('file', { file, content, baseContent: original });
       assert.equal(response.status, 409);
       assert.match(response.data.error, /已在别处修改/);
+      assert.equal(response.data.currentContent, fromEditor);
       assert.equal(await fs.readFile(filePath, 'utf8'), fromEditor);
     }
     assert.equal((await api('file', { file, content: fromEditor, baseContent: original })).status, 200);

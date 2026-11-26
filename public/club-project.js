@@ -23,7 +23,7 @@ function resultMarkup(result) {
   return `<div id="club-check-result" class="callout ${result.passed ? '' : 'amber'}"><strong>${result.passed ? '检查通过' : '还有检查未通过'}</strong>
     ${result.error ? `<p>${esc(result.error)}</p>` : ''}
     <ul>${result.checks.map(check => `<li>${check.passed ? '通过' : '未通过'} · ${esc(check.name)}
-      ${!check.passed ? `<details><summary>查看预期和实际</summary><pre>${esc(JSON.stringify({输入:check.args,预期:check.expected,实际:check.actual,错误:check.error},null,2))}</pre></details>` : ''}</li>`).join('')}</ul></div>`;
+      ${!check.passed ? `<details><summary>查看预期和实际</summary><pre>${esc(JSON.stringify({输入:check.input,预期:check.expected,实际:check.actual,错误:check.error},null,2))}</pre></details>` : ''}</li>`).join('')}</ul></div>`;
 }
 
 function trialMarkup(trial) {
@@ -54,15 +54,22 @@ function hintMarkup(step, level) {
 
 function markup(project) {
   const { step, tasks, code, form, result } = project;
+  const firstPreview = step === 0 && !project.signupPreviewed && !result &&
+    !project.observations?.some(entry => entry.action === 'signup');
   return `<div class="intro"><div><h1>社团活动报名与候补</h1><p>接手一个已经能运行的报名工具，把本次修改交给下一位同学。</p></div></div>
     <ol class="club-steps" aria-label="项目进度">${tasks.map((title,i) =>
       `<li class="${i < step ? 'done' : i === step ? 'active' : ''}" ${i===step ? 'aria-current="step"' : ''}>${esc(title)}<small>${i < step ? '已完成' : i===step ? '进行中' : '待开始'}</small></li>`).join('')}</ol>
     <section class="panel"><div class="below-body club-body">
     ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details><button class="primary" data-workspace-route>继续学习路线</button>`
     : `<h2 tabindex="-1" id="club-task-title">${esc(tasks[step])}</h2>
-      ${step === 0 ? `<p>活动上限 2 人，已有阿青报名。小林应该能报上最后一个名额。点击下方按钮看看当前程序会怎么处理。</p>
-        ${activityMarkup(project.preview)}<p class="muted">${result ? '这是报名函数对“小林报名”的实际输出。' : '这是小林报名之前的名单。'}</p>
-        <button data-club-action="signup" data-club-preview class="primary">试一次：小林报名</button>`
+      <p id="club-save-status" class="muted" role="status">草稿会自动保存</p>
+      <div id="club-draft-conflict" class="callout amber" hidden>
+        <p>本机项目和浏览器草稿都发生了变化。请选择要继续编辑的内容。</p>
+        <div class="actions"><button type="button" id="club-restore-draft">恢复浏览器草稿</button><button type="button" id="club-keep-saved">保留本机项目</button></div>
+      </div>
+      ${step === 0 ? `<p>活动上限 2 人，已有阿青报名。小林应该能报上最后一个名额。</p>
+        ${activityMarkup(project.preview)}<p id="club-preview-status" class="muted">${result ? '这是上次检查时“小林报名”的实际输出。' : '这是小林报名之前的名单。'}</p>
+        ${firstPreview ? '<button data-club-action="signup" data-club-preview class="primary">试一次：小林报名</button>' : ''}`
       : step === 1 ? `<p>正式名单有人取消时，候补队列的第一人转正，其余人保持原顺序。没有候补时只移除取消者。</p>
         <fieldset class="club-fields"><legend>构造一组满员后的取消情景</legend>
           <p class="muted">姓名用逗号隔开。名单为空时留空。</p>
@@ -72,7 +79,7 @@ function markup(project) {
           ${field('expectedConfirmed','预期正式名单',form)}
           ${field('expectedWaiting','预期候补名单',form)}
           <button data-club-action="trial">试运行反例</button>
-        </fieldset>${trialMarkup(project.trial)}`
+        </fieldset>${project.regression ? '<p class="muted">仓库中已有一组反例。只有通过试运行的新反例才会替换它。</p>' : ''}${trialMarkup(project.trial)}`
       : `<p>在同一仓库跑回归、检查改动，并写下别人可以照做的复查步骤。</p>
         <div class="actions"><button data-club-action="validate">运行回归检查</button><button data-club-action="diff">查看 Git 差异</button></div>
         ${project.diff !== undefined ? `<pre class="terminal">${esc(project.diff || '没有代码差异。')}</pre>` : ''}
@@ -80,18 +87,19 @@ function markup(project) {
         <label><span class="field-label">怎么复现与核对</span><textarea rows="4" class="text-field" name="reproduction" maxlength="600">${esc(project.deliveryDraft?.reproduction)}</textarea></label></div>
         <button class="primary" data-club-action="deliver">创建 Git 提交并交付</button>
         <details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details>`}
-      ${step<2 ? `<div class="editor-toolbar"><strong>signup.cjs</strong><span id="club-save-status" role="status">草稿会自动保存</span></div>
+      ${step<2 ? `<div class="editor-toolbar"><strong>signup.cjs</strong></div>
         <div><textarea class="text-field" rows="14" id="club-code" aria-label="编辑报名规则" spellcheck="false">${esc(code)}</textarea></div>
         ${hintMarkup(step, project.hints?.[step] || 0)}
-        <div class="actions"><button class="primary" data-club-action="${step===0 ? 'signup' : 'validate'}">${step===0 ? '运行并检查报名' : '运行正式检查'}</button>
+        <div class="actions">${firstPreview ? '' : `<button class="primary" data-club-action="${step===0 ? 'signup' : 'validate'}">${step===0 ? '运行并检查报名' : '运行正式检查'}</button>`}
         ${result?.passed ? `<button data-club-action="next">继续：${esc(tasks[step+1])}</button>` : ''}</div>` : ''}${resultMarkup(result)}`}
     ${project.feedback?.length ? `<section class="callout"><h3>老师的反馈</h3>${project.feedback.slice().reverse().map(item=>`<p><strong>${esc(item.teacher)}</strong> · ${esc(item.note)}</p>`).join('')}</section>` : ''}
     <p id="club-error" role="alert"></p></div></section>`;
 }
 
-export function bindClub({ post, onRoute }) {
+export function bindClub({ post, deviceStore, onRoute }) {
   const root = document.querySelector('#club-root');
-  let project, disposed = false, busy = false, dirty = false, timer, cleanupEditor;
+  let project, disposed = false, busy = false, timer, cleanupEditor;
+  let savedBody, pending, activeSave, conflict;
 
   function paint() {
     cleanupEditor?.();
@@ -108,23 +116,105 @@ export function bindClub({ post, onRoute }) {
 
   function collect() {
     const values = Object.fromEntries([...root.querySelectorAll('[name]')].map(field => [field.name, field.value]));
-    return { step: project.step, code: root.querySelector('#club-code')?.value, form: values, ...values };
+    return { step: project.step, code: root.querySelector('#club-code')?.value, form: values };
+  }
+
+  function draftKey() {
+    return 'devlabs-club-draft:' + project.directory + ':' + project.step;
+  }
+
+  function status(message) {
+    const label = root.querySelector('#club-save-status');
+    if (label && !disposed) label.textContent = message;
+  }
+
+  function backup(body) {
+    const value = { base: savedBody, body };
+    const raw = JSON.stringify(value);
+    try {
+      deviceStore.setItem(draftKey(), raw);
+      value.raw = raw;
+    } catch {}
+    pending = value;
+    status(value.raw ? '草稿已暂存到浏览器，正在保存到本机…' : '正在保存到本机…');
+  }
+
+  function clearBackup(raw) {
+    try {
+      if (raw && deviceStore.getItem(draftKey()) === raw) deviceStore.removeItem(draftKey());
+    } catch {}
+  }
+
+  function applyDraft(body) {
+    const editor = root.querySelector('#club-code');
+    if (editor && typeof body.code === 'string') editor.value = body.code;
+    for (const field of root.querySelectorAll('[name]')) {
+      if (typeof body.form[field.name] === 'string') field.value = body.form[field.name];
+    }
+    editor?.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!editor) edited();
+  }
+
+  function restoreDraft() {
+    if (project.step >= 3) return;
+    savedBody = collect();
+    let raw, value;
+    try {
+      raw = deviceStore.getItem(draftKey());
+      value = JSON.parse(raw);
+    } catch { return; }
+    if (value?.body?.step !== project.step || !value.body.form) return;
+    if (JSON.stringify(value.body) === JSON.stringify(savedBody)) {
+      clearBackup(raw);
+      status('已保存到本机');
+      return;
+    }
+    if (JSON.stringify(value.base) === JSON.stringify(savedBody)) {
+      applyDraft(value.body);
+      return;
+    }
+    conflict = true;
+    const panel = root.querySelector('#club-draft-conflict');
+    panel.hidden = false;
+    const controls = root.querySelectorAll('[data-club-action], input, textarea');
+    controls.forEach(element => element.disabled = true);
+    status('浏览器草稿等待确认');
+    function resolveConflict(restore) {
+      conflict = false;
+      panel.hidden = true;
+      controls.forEach(element => element.disabled = false);
+      if (restore) applyDraft(value.body);
+      else {
+        clearBackup(raw);
+        status('已保存到本机');
+      }
+      (root.querySelector('#club-code') || root.querySelector('[name]'))?.focus();
+    }
+    panel.querySelector('#club-restore-draft').onclick = () => resolveConflict(true);
+    panel.querySelector('#club-keep-saved').onclick = () => resolveConflict(false);
   }
 
   async function save() {
     clearTimeout(timer);
-    if (!dirty || busy || disposed) return;
-    const body = collect();
-    dirty = false;
+    while (activeSave) await activeSave;
+    if (!pending || busy || disposed) return;
+    const draft = pending;
+    activeSave = post('/api/club-project', { ...draft.body, action: 'save' });
     try {
-      await post('/api/club-project', { ...body, action: 'save' });
-      if (!dirty && !disposed && !busy) {
-        const label = root.querySelector('#club-save-status');
-        if (label) label.textContent = '已保存到本机';
+      await activeSave;
+      savedBody = draft.body;
+      if (pending === draft) {
+        clearBackup(draft.raw);
+        pending = null;
+        status('已保存到本机');
+      } else {
+        backup(pending.body);
       }
     } catch (error) {
-      dirty = true;
+      status(pending?.raw ? '已保留浏览器草稿，本机保存失败' : '本机保存失败，草稿仍在页面中');
       throw error;
+    } finally {
+      activeSave = null;
     }
   }
 
@@ -134,16 +224,20 @@ export function bindClub({ post, onRoute }) {
   }
 
   async function perform(action, preview) {
-    if (busy) return;
+    if (busy || conflict) return;
     clearTimeout(timer);
     const body = collect(), step = project.step;
     root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = true);
     busy = true;
     try {
-      project = await post('/api/club-project', { ...body, action });
-      dirty = false;
+      const updated = await post('/api/club-project', { ...body, ...body.form, action });
+      clearBackup(pending?.raw);
+      pending = null;
+      project = updated;
       if (disposed) return;
       paint();
+      savedBody = collect();
+      status('已保存到本机');
       if (project.step !== step) {
         const heading = root.querySelector('#club-task-title') || root.querySelector('h2');
         heading.tabIndex = -1;
@@ -159,23 +253,28 @@ export function bindClub({ post, onRoute }) {
       }
     } catch (error) {
       report(error);
+      if (pending) timer = setTimeout(() => save().catch(report), 450);
     } finally {
       busy = false;
       if (!disposed) root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = false);
     }
   }
 
-  root.addEventListener('input', () => {
-    dirty = true;
-    if (project.step < 2) {
+  function edited() {
+    if (!project || busy || conflict) return;
+    const body = collect();
+    backup(body);
+    if (body.code !== savedBody?.code) {
       root.querySelector('[data-club-action="next"]')?.remove();
       root.querySelector('#club-check-result')?.remove();
     }
+    root.querySelector('#club-trial-result')?.remove();
     clearTimeout(timer);
     timer = setTimeout(() => save().catch(report), 450);
-  });
+  }
+  root.addEventListener('input', edited);
   post('/api/club-project', { action: 'open' }).then(value => {
-    if (!disposed) { project = value; paint(); }
+    if (!disposed) { project = value; paint(); restoreDraft(); }
   }).catch(report);
   return {
     async beforeLeave() {

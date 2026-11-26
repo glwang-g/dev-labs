@@ -11,7 +11,11 @@ import { resumeJourney, nextLearningTask } from './journey.js';
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const prefix=accountSession.enabled?accountSession.principal.id+':':'';
-const deviceStore={getItem:key=>localStorage.getItem(prefix+key),setItem:(key,value)=>localStorage.setItem(prefix+key,value)};
+const deviceStore={
+  getItem:key=>localStorage.getItem(prefix+key),
+  setItem:(key,value)=>localStorage.setItem(prefix+key,value),
+  removeItem:key=>localStorage.removeItem(prefix+key)
+};
 let pendingLab=accountSession.principal?.role==='teacher' ? null : new URLSearchParams(location.search).get('lab');
 let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') : pendingLab?'student':workspaceFor(deviceStore.getItem('devlabs-workspace'));
 const workspaceViews = {student:pendingLab?'route':'club', teacher:'overview'};
@@ -305,7 +309,7 @@ function bind() {
     const note=new FormData(event.currentTarget).get('note');
     action(async()=>{await post('/api/club-feedback',{note});await refresh();toast('已发送给该学生');});
   });
-  if(view==='club'){viewController=bindClub({post,onRoute:()=>navigateWorkspace('student','route')});return;}
+  if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route')});return;}
   if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;deviceStore.setItem('devlabs-teacher-unit',id);}});return;}
   if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}
   if(view==='unit'){bindUnit();return;}

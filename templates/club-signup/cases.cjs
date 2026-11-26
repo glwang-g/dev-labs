@@ -2,8 +2,12 @@ const event = (capacity, confirmed, waiting = []) => ({ capacity, confirmed, wai
 const sample = event(2, ['阿青']);
 const signupCases = [
   { name: '最后一个名额', args: [sample, '小林'], expected: event(2, ['阿青', '小林']) },
-  { name: '满员后加入候补', args: [event(1, ['阿青']), '小林'], expected: event(1, ['阿青'], ['小林']) },
-  { name: '还有多个名额', args: [event(4, ['阿青']), '小林'], expected: event(4, ['阿青', '小林']) }
+  {
+    name: '满员后加入候补',
+    args: [event(2, ['阿青', '小雨'], ['周周']), '小贺'],
+    expected: event(2, ['阿青', '小雨'], ['周周', '小贺'])
+  },
+  { name: '还有多个名额', args: [event(4, []), '阿晨'], expected: event(4, ['阿晨']) }
 ];
 
 function cancelCase(activity, name, caseName = '取消与候补递补') {

@@ -57,6 +57,10 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.deepEqual(failed.result.checks[0].input, [{ capacity: 2, confirmed: ['阿青'], waiting: [] }, '小林']);
     assert.equal((await api('next', { step: 0 })).step, 0);
     const firstFix = initial.code.replace('+ 1 <', '+ 1 <=');
+    const hardcodedName = firstFix.replaceAll(', name]', ", '小林']");
+    const misleading = await api('signup', { step: 0, code: hardcodedName });
+    assert.equal(misleading.result.checks[0].passed, true);
+    assert.deepEqual(misleading.result.checks.slice(1).map(check => check.passed), [false, false]);
     const first = await api('signup', { step: 0, code: firstFix });
     assert.deepEqual(first.preview.confirmed, ['阿青', '小林']);
     assert.equal(first.result.passed, true);

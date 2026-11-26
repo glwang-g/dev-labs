@@ -64,6 +64,15 @@ test('club project carries a visible fix and a student regression into a real Gi
     const first = await api('signup', { step: 0, code: firstFix });
     assert.deepEqual(first.preview.confirmed, ['阿青', '小林']);
     assert.equal(first.result.passed, true);
+    const fromEditor = firstFix + '\n// saved from an external editor';
+    await fs.writeFile(path.join(cwd, 'signup.cjs'), fromEditor);
+    const rejected = await api('save', { step: 0, baseCode: firstFix, code: firstFix + '\n// stale browser edit' }, 400);
+    assert.match(rejected.error, /已在别处修改/);
+    const reopened = await api('open');
+    assert.equal(reopened.code, fromEditor);
+    assert.equal(reopened.result, null);
+    assert.ok(reopened.observations.some(entry => entry.action === 'signup' && entry.outcome === 'passed'));
+    assert.equal((await api('signup', { step: 0, baseCode: fromEditor, code: firstFix })).result.passed, true);
     const second = await api('next', { step: 0 });
     assert.equal(second.step, 1);
     assert.equal(second.directory, initial.directory);

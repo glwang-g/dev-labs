@@ -199,7 +199,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
     while (activeSave) await activeSave;
     if (!pending || busy || disposed) return;
     const draft = pending;
-    activeSave = post('/api/club-project', { ...draft.body, action: 'save' });
+    activeSave = post('/api/club-project', { ...draft.body, baseCode: savedBody?.code, action: 'save' });
     try {
       await activeSave;
       savedBody = draft.body;
@@ -230,7 +230,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
     root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = true);
     busy = true;
     try {
-      const updated = await post('/api/club-project', { ...body, ...body.form, action });
+      await activeSave?.catch(() => {});
+      const updated = await post('/api/club-project', { ...body, ...body.form, baseCode: savedBody?.code, action });
       clearBackup(pending?.raw);
       pending = null;
       project = updated;

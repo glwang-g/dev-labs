@@ -26,7 +26,9 @@ let clubFeedbackDraft = { note: '', requestId: null };
 let data, current = deviceStore.getItem('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
+const editableProjectFiles = ['store.cjs', 'app.cjs', 'README.md'];
 const dirtyFiles = new Map();
+let projectDraftKey, flushQueue = Promise.resolve();
 const draftMemory = {};
 async function request(url, body) {
   const response = await apiFetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -42,13 +44,63 @@ function due(t) { const first = submitted(t)[0]; return first && Date.now() - Da
 function policy() { return completionPolicy(task(), data.state.attempts, data.state.retests[current]); }
 function cancelAdvance() { clearTimeout(advanceTimer); pendingAdvance = null; }
 function activeRetest() { return Boolean(data.state.retests[task().id]); }
-async function flush() {
+function backupProjectDrafts() {
+  try {
+    if (!projectDraftKey) return false;
+    if (dirtyFiles.size) deviceStore.setItem(projectDraftKey, JSON.stringify(Object.fromEntries(dirtyFiles)));
+    else deviceStore.removeItem(projectDraftKey);
+    return true;
+  } catch { return false; }
+}
+function stageProjectFile(file, content) {
+  const baseContent = data.project[file];
+  dirtyFiles.set(file, { content, baseContent });
+  return backupProjectDrafts();
+}
+function visibleProjectFile(file) {
+  const draft = dirtyFiles.get(file);
+  return draft && draft.baseContent === data.project[file] ? draft.content : data.project[file];
+}
+function flush() {
   clearTimeout(saveTimer);
-  for (const [file, content] of [...dirtyFiles]) { await post('/api/file', { file, content }); if (dirtyFiles.get(file) === content) dirtyFiles.delete(file); }
-  for (const [id, value] of Object.entries(draftMemory)) { await post('/api/draft', { id, ...value }); data.state.drafts[id] = { ...value }; }
+  const write = async () => {
+    for (const [file, draft] of [...dirtyFiles]) {
+      if (draft.baseContent !== data.project[file]) continue;
+      await post('/api/file', { file, ...draft });
+      data.project[file] = draft.content;
+      const latest = dirtyFiles.get(file);
+      if (latest === draft || latest?.content === draft.content) dirtyFiles.delete(file);
+      else if (latest) dirtyFiles.set(file, { ...latest, baseContent: draft.content });
+      backupProjectDrafts();
+    }
+    for (const [id, value] of Object.entries(draftMemory)) {
+      await post('/api/draft', { id, ...value });
+      data.state.drafts[id] = { ...value };
+    }
+  };
+  flushQueue = flushQueue.catch(() => {}).then(write);
+  return flushQueue;
 }
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(() => flush().then(() => { if ($('#save-state')) $('#save-state').textContent = '已保存到本机'; }).catch(e => { if ($('#save-state')) $('#save-state').textContent = '保存失败，请重试'; toast(e.message); }), 800); if ($('#save-state')) $('#save-state').textContent = '正在保存…'; }
-async function refresh() { data = await request('/api/state'); }
+async function refresh() {
+  data = await request('/api/state');
+  if (!data.projectPath) return;
+  const key = 'devlabs-legacy-project-drafts:' + data.projectPath;
+  if (key !== projectDraftKey) {
+    projectDraftKey = key;
+    dirtyFiles.clear();
+    try {
+      const saved = JSON.parse(deviceStore.getItem(key));
+      for (const file of editableProjectFiles) {
+        const draft = saved?.[file];
+        if (typeof draft?.content === 'string' && typeof draft.baseContent === 'string') dirtyFiles.set(file, draft);
+      }
+    } catch {}
+  }
+  const before = dirtyFiles.size;
+  for (const [file, draft] of dirtyFiles) if (draft.content === data.project[file]) dirtyFiles.delete(file);
+  if (dirtyFiles.size !== before) backupProjectDrafts();
+}
 function layout(content) {
   const config = workspaces[workspace], pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching'].includes(x.id)):config.pages, page = config.pages.find(p=>p.id===view);
   return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机单学员 · JavaScript 路线<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
@@ -94,7 +146,8 @@ function stageCards() {
 }
 function currentResult() {
   const attempts = latest?.id === current ? [...data.state.attempts, latest] : data.state.attempts;
-  return matchingAttempt(task(), draft(), data.project, attempts, data.state.retests[current]);
+  const project = dirtyFiles.size ? Object.fromEntries(Object.keys(data.project).map(file => [file, visibleProjectFile(file)])) : data.project;
+  return matchingAttempt(task(), draft(), project, attempts, data.state.retests[current]);
 }
 function renderSteps() {
   const nav = taskNavigation(data.tasks, task(), currentResult());
@@ -210,7 +263,9 @@ function learn() {
   const t = task(), d = draft(), copy = taskCopy(t, policy().mode);
   if (t.kind === 'project' && !selectedFile) selectedFile = t.file;
   const readonly = t.kind === 'predict' || (t.kind === 'project' && !['store.cjs', 'app.cjs', 'README.md'].includes(selectedFile));
-  const code = t.kind === 'project' ? data.project[selectedFile] : d.code;
+  const fileDraft = t.kind === 'project' ? dirtyFiles.get(selectedFile) : null;
+  const conflict = fileDraft && fileDraft.baseContent !== data.project[selectedFile];
+  const code = t.kind === 'project' ? visibleProjectFile(selectedFile) : d.code;
   const history = data.state.attempts.filter(a => a.id === t.id), hints = data.state.hints[t.id] || 0;
   const assistanceOff = t.independent || activeRetest(), result = currentResult();
   return `<div class="intro"><div><div class="eyebrow">LEARN BY BUILDING</div><h1>从读懂一行，到交付一个服务。</h1><p>同一笔订单，贯穿你的第一段工程成长。</p></div><div class="cohort"><span class="dot"></span> JavaScript · 订单服务路线</div></div>
@@ -220,7 +275,8 @@ function learn() {
   <div class="editor-toolbar"><div class="file-tabs">${t.kind === 'project' ? Object.keys(data.project).map(f => `<button data-file="${f}" class="${selectedFile === f ? 'active' : ''}">${esc(f)}${!['store.cjs', 'app.cjs', 'README.md'].includes(f) ? ' · 只读' : ''}</button>`).join('') : `<span class="muted">${t.kind === 'predict' ? 'observe.js · 只读观察' : 'solution.js · 可编辑'}</span>`}</div>${copy.resettable && !readonly ? `<button id="reset-code">恢复初始${t.kind === 'project' ? '文件' : '代码'}</button>` : ''}</div>
   <div class="editor-mode">${t.kind !== 'predict' ? '① ' : ''}${esc(t.kind === 'project' && readonly ? '参考文件 · 只读。请切换至 store.cjs、app.cjs 或 README.md 进行修改。' : copy.mode)}</div>
   <div class="editor-wrap"><div class="line-numbers" aria-hidden="true">${Array.from({ length: (code || '').split('\n').length }, (_, i) => i + 1).join('\n')}</div><label class="sr-only" for="code">${t.kind === 'project' ? selectedFile : t.kind === 'predict' ? '观察代码（只读）' : '代码编辑器'}</label><textarea id="code" class="code-editor" spellcheck="false" ${readonly ? 'readonly' : ''}>${esc(code)}</textarea></div>
-  <div class="editor-footer"><span>${t.kind === 'project' ? 'Node.js · 本机多文件项目' : 'JavaScript · 独立进程执行'}</span><span id="save-state">已保存到本机</span></div>
+  <div class="editor-footer"><span>${t.kind === 'project' ? 'Node.js · 本机多文件项目' : 'JavaScript · 独立进程执行'}</span><span id="save-state">${fileDraft && !conflict ? '待同步到本机' : '已保存到本机'}</span></div>
+  ${conflict ? `<details class="below-body"><summary>工程文件已在别处更新。展开查看此前的浏览器草稿</summary><pre class="terminal">${esc(fileDraft.content)}</pre></details>` : ''}
   <div class="evidence-form">${t.kind === 'predict' ? `<label><span class="field-label step-heading" data-step="1">① 运行前，你预测输出是什么？</span><input id="prediction" class="text-field" value="${esc(d.prediction)}" placeholder="先填写预测，再点击运行" autocomplete="off"></label>` : ''}
     <h3 class="step-heading" data-step="2">② ${t.kind === 'predict' ? '运行并对照输出' : '运行测试'}</h3>
     <div class="actions"><button id="run" class="accent">${policy().mode === 'direct' ? (t.kind === 'predict' ? '▷ 运行，答对后继续' : '▷ 运行测试，通过后继续') : copy.runLabel}</button><span class="status-text">已运行 ${history.length} 次</span></div>
@@ -352,9 +408,11 @@ function bind() {
   $('#help-details').ontoggle = e => { helpOpen = e.target.open; };
   document.querySelectorAll('[data-file]').forEach(b => b.onclick = () => action(async () => { selectedFile = b.dataset.file; }));
   $('#code').oninput = e => {
-    if (task().kind === 'project') { data.project[selectedFile] = e.target.value; dirtyFiles.set(selectedFile, e.target.value); }
-    else draft().code = e.target.value;
+    const isProject = task().kind === 'project';
+    const backedUp = !isProject || stageProjectFile(selectedFile, e.target.value);
+    if (!isProject) draft().code = e.target.value;
     cancelAdvance(); latest = null; updateFlow(); $('.line-numbers').textContent = Array.from({ length: e.target.value.split('\n').length }, (_, i) => i + 1).join('\n'); scheduleSave();
+    if (!backedUp) $('#save-state').textContent = '浏览器备份不可用，正在保存到本机…';
   };
   $('#code').onkeydown = e => { if (e.key === 'Tab' && !e.target.readOnly) { e.preventDefault(); const el = e.target; el.setRangeText('  ', el.selectionStart, el.selectionEnd, 'end'); el.dispatchEvent(new Event('input')); } };
   for (const field of ['prediction', 'explanation']) if ($('#' + field)) $('#' + field).oninput = e => { cancelAdvance(); draft()[field] = e.target.value; updateFlow(); scheduleSave(); };
@@ -374,7 +432,7 @@ function bind() {
   if ($('#hint')) $('#hint').onclick = () => action(async () => { await post('/api/hint', { id: current }); await refresh(); });
   if ($('#ai')) $('#ai').onclick = () => { const question = $('#ai-question').value; action(async () => { const result = await post('/api/ai', { id: current, code: draft().code, question }); aiAnswer = result.answer + '\n\n' + result.note; await refresh(); }); };
   if ($('#reset-code')) $('#reset-code').onclick = () => { if (!confirm('恢复当前代码会替换你的编辑，已有运行证据会保留。继续？')) return; action(async () => {
-    if (task().kind === 'project') { const response = await apiFetch(`/api/template?file=${encodeURIComponent(selectedFile)}`); const value = await response.json(); if (!response.ok) throw new Error(value.error); data.project[selectedFile] = value.content; dirtyFiles.set(selectedFile, value.content); await flush(); }
+    if (task().kind === 'project') { const response = await apiFetch(`/api/template?file=${encodeURIComponent(selectedFile)}`); const value = await response.json(); if (!response.ok) throw new Error(value.error); stageProjectFile(selectedFile, value.content); await flush(); }
     else { draft().code = task().starter; draft().prediction = ''; await flush(); }
     latest = null;
   }); };

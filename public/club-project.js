@@ -15,8 +15,8 @@ function activityMarkup(activity) {
   </dl>`;
 }
 
-const field = (name, label, values, placeholder = '') =>
-  `<label><span class="field-label">${label}</span><input class="text-field" name="${name}" value="${esc(values?.[name])}" placeholder="${esc(placeholder)}"></label>`;
+const field = (name, label, values, placeholder = '', limit = 450) =>
+  `<label><span class="field-label">${label}</span><input class="text-field" name="${name}" value="${esc(values?.[name])}" placeholder="${esc(placeholder)}" maxlength="${limit}"></label>`;
 
 function resultMarkup(result) {
   if (!result) return '';
@@ -83,7 +83,7 @@ function markup(project) {
       : `<p>在同一仓库跑回归、检查改动，并写下别人可以照做的复查步骤。</p>
         <div class="actions"><button data-club-action="validate">运行回归检查</button><button data-club-action="diff">查看 Git 差异</button></div>
         ${project.diff !== undefined ? `<pre class="terminal">${esc(project.diff || '没有代码差异。')}</pre>` : ''}
-        <div class="club-fields">${field('summary','改了什么',project.deliveryDraft)}
+        <div class="club-fields">${field('summary','改了什么',project.deliveryDraft,'',250)}
         <label><span class="field-label">怎么复现与核对</span><textarea rows="4" class="text-field" name="reproduction" maxlength="600">${esc(project.deliveryDraft?.reproduction)}</textarea></label></div>
         <button class="primary" data-club-action="deliver">创建 Git 提交并交付</button>
         <details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details>`}
@@ -199,7 +199,9 @@ export function bindClub({ post, deviceStore, onRoute }) {
     while (activeSave) await activeSave;
     if (!pending || busy || disposed) return;
     const draft = pending;
-    activeSave = post('/api/club-project', { ...draft.body, baseCode: savedBody?.code, action: 'save' });
+    activeSave = post('/api/club-project', {
+      ...draft.body, baseCode: savedBody?.code, baseForm: savedBody?.form, action: 'save'
+    });
     try {
       await activeSave;
       savedBody = draft.body;
@@ -231,7 +233,9 @@ export function bindClub({ post, deviceStore, onRoute }) {
     busy = true;
     try {
       await activeSave?.catch(() => {});
-      const updated = await post('/api/club-project', { ...body, ...body.form, baseCode: savedBody?.code, action });
+      const updated = await post('/api/club-project', {
+        ...body, baseCode: savedBody?.code, baseForm: savedBody?.form, action
+      });
       clearBackup(pending?.raw);
       pending = null;
       project = updated;

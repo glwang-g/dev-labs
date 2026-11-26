@@ -115,6 +115,10 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal(changed.trial, null);
     assert.equal(changed.result.passed, true);
     assert.deepEqual(changed.regression.expected.waiting, ['丁']);
+    const staleForm = await api('trial', { step: 1, baseForm: form, form, code: fixed + '\n// stale tab' }, 400);
+    assert.match(staleForm.error, /反例表单已在别处修改/);
+    assert.equal((await api('open')).code, fixed);
+    assert.deepEqual((await api('open')).form, newForm);
     const replacement = await api('trial', { step: 1, form: newForm });
     assert.equal(replacement.trial.retained, true);
     assert.equal(replacement.result, null);
@@ -123,6 +127,10 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.match((await api('diff', { step: 2 })).diff, /regression\.json/);
     const delivery = { summary: '修复报名边界和候补递补', reproduction: '用满员活动取消乙并核对丙转正。' };
     await api('save', { step: 2, form: delivery });
+    assert.deepEqual((await api('open')).deliveryDraft, delivery);
+    const oldDelivery = { summary: '', reproduction: '' };
+    const staleDelivery = await api('deliver', { step: 2, baseForm: oldDelivery, form: oldDelivery }, 400);
+    assert.match(staleDelivery.error, /交付说明已在别处修改/);
     assert.deepEqual((await api('open')).deliveryDraft, delivery);
     await fs.writeFile(path.join(cwd, 'signup.cjs'), fixed.replace('module.exports = { signUp, cancel }', 'module.exports = {}'));
     const missingExports = await api('deliver', { step: 2, ...delivery });

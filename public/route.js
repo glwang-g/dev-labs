@@ -7,7 +7,7 @@ import {labEntryMarkup,labTabsMarkup,labActionsMarkup,bindStageExamHints} from '
 import {studentFeedbackMarkup} from './teaching.js';
 const projectFiles = ['store.cjs', 'app.cjs', 'README.md'];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const routeMarkup=()=>`<div class="intro"><div><div class="eyebrow">JAVASCRIPT · 订单系统完整路线</div><h1>理解程序 → 解决问题 → 工程交付</h1><p>每个关卡都是可独立进入的 Lab。按需探索，也可以跟随推荐路线；诊断、训练与能力考核分别记录。</p></div></div><div id="route-root">正在恢复路线…</div>`;
+export const routeMarkup=()=>`<div class="intro"><div><div class="eyebrow">JAVASCRIPT · 订单系统完整路线</div><h1>理解程序 → 解决问题 → 工程交付</h1><p>每个关卡都是可独立进入的 Lab。按需探索，也可以跟随推荐路线；诊断、训练与能力考核分别记录。</p></div></div><div id="route-root"><p id="route-load-status" role="status">正在恢复路线…</p><button id="route-retry" hidden>重新加载</button></div>`;
 export function bindRoute({assignmentId=null,labId=null}={}){
  let disposeStageHints=()=>{},disposeReference=()=>{},editor=null,disposeFeedback=()=>{},disposeDebug=()=>{};
  let busy=false,current,project,filename='store.cjs',timer,draftTimer,draftQueue=Promise.resolve(),disposed=false,teaching={observations:[],assignments:[]};
@@ -82,19 +82,21 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   await draftQueue;
  }
  async function routeAction(work, action) {
-  if (busy || !attached()) return;
+  if (busy || !attached()) return false;
   clearTimeout(timer);
   clearTimeout(draftTimer);
   busy = true;
-  const problem = projectStatus() || host.querySelector('#route-error');
-  if (problem) problem.textContent = '';
+  const loading = host.querySelector('#route-load-status');
+  const problem = projectStatus() || host.querySelector('#route-error') || loading;
+  if (problem) problem.textContent = loading ? '正在恢复路线…' : '';
   host.setAttribute('aria-busy', 'true');
   const controls = [...host.querySelectorAll('button,input,textarea,select')].map(el => ({el, disabled:el.disabled}));
   controls.forEach(({el}) => el.disabled = true);
   try {
    await work();
+   return true;
   } catch (error) {
-   const box = projectStatus() || host.querySelector('#route-error');
+   const box = projectStatus() || host.querySelector('#route-error') || loading;
    if (box) {
     box.textContent = error.message;
     projectStatus()?.focus();
@@ -103,11 +105,18 @@ export function bindRoute({assignmentId=null,labId=null}={}){
     const debugError = host.querySelector('#debug-test-error');
     if (debugError) debugError.textContent = error.message;
    }
+   const retry = host.querySelector('#route-retry');
+   if (retry) retry.hidden = false;
+   return false;
   } finally {
    controls.forEach(({el, disabled}) => el.disabled = disabled);
    busy = false;
    host.removeAttribute('aria-busy');
   }
+ }
+ function startAvailablePractice(ready) {
+  if (!ready || !attached() || !current || current.question || ['pending', 'active'].includes(current.lab.entry.status)) return;
+  return request('practice', { labId: current.lab.id });
  }
  async function request(action, extra = {}) {
   return routeAction(async () => {
@@ -187,7 +196,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   const celebrate=exam?.finished&&exam.passed&&exam.target==='stage'&&r.events.at(-1)?.kind==='assessment-finished';
   if(!action&&!celebrate)return;
   const root=document.querySelector('#route-root');
-  const go=async()=>{clearTimeout(timer);bar.remove();if(document.querySelector('#route-root')!==root)return;if(action){await request(action,extra);if(action==='select'&&!['pending','active'].includes(current.lab.entry.status))request('practice',{labId:current.lab.id});}else document.querySelector('[data-view=evidence]')?.click();};
+  const go=async()=>{clearTimeout(timer);bar.remove();if(document.querySelector('#route-root')!==root)return;if(action){const ready=await request(action,extra);if(action==='select')await startAvailablePractice(ready);}else document.querySelector('[data-view=evidence]')?.click();};
   const bar=document.createElement(celebrate?'dialog':'div');bar.className=celebrate?'stage-celebration':'auto-next';
   if(celebrate){bar.innerHTML='<div class="confetti" aria-hidden="true">'+Array.from({length:24},()=>'<i></i>').join('')+'</div><div class="win-medal">✦</div><h2>'+exam.stage+' 综合考核通过</h2><p>训练覆盖、单元考核和阶段综合考核分别完成。</p><p>5 秒后'+(action?'进入下一阶段':'查看路线学习日志')+'。</p><div class="win-actions"><button class="primary" data-go>立即继续 →</button><button data-pause>留在本阶段回味</button></div>';document.body.append(bar);bar.showModal();bar.querySelector('[data-go]').onclick=go;bar.querySelector('[data-pause]').onclick=()=>{clearTimeout(timer);bar.remove();};bar.addEventListener('cancel',()=>{clearTimeout(timer);bar.remove();});}
   else {bar.innerHTML='已完成本项，5 秒后进入'+label+'。 <button>留在这里</button>';root.prepend(bar);bar.querySelector('button').onclick=()=>{clearTimeout(timer);bar.remove();};}
@@ -252,11 +261,11 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   editor=bindCodeEditor(document.querySelector('#route-code'));disposeFeedback=bindRunFeedback(host,document.querySelector('#route-code'),editor,exam?null:r.lab.lastResult);
   if(q)disposeDebug=bindDebugWorkbench(host,q,r.lab,request,editor);
   document.querySelectorAll('[data-teacher-practice]').forEach(b=>b.onclick=()=>request('teacher-practice',{assignmentId:b.dataset.teacherPractice}));
-  document.querySelectorAll('[data-route]').forEach(b=>b.onclick=async()=>{const action=b.dataset.route;await request(action,action==='practice'?{labId:current.lab.id}:{});if(action==='diagnostic-skip'&&!current.question)request('practice',{labId:current.lab.id});});
+  document.querySelectorAll('[data-route]').forEach(b=>b.onclick=async()=>{const action=b.dataset.route;const ready=await request(action,action==='practice'?{labId:current.lab.id}:{});if(action==='diagnostic-skip')await startAvailablePractice(ready);});
   document.querySelectorAll('[data-learning-mode]').forEach(b=>b.onclick=()=>request('select',{labId:current.lab.id,entry:b.dataset.learningMode}));
   document.querySelector('[data-copy-lab]')?.addEventListener('click',async()=>{const output=document.querySelector('#lab-share-status'),url=new URL('/?lab='+encodeURIComponent(current.lab.id),location.origin).href;try{await navigator.clipboard.writeText(url);output.textContent='链接已复制，可收藏或分享。';}catch{output.innerHTML='<label>本关链接<input class="text-field" readonly value="'+esc(url)+'"></label>';output.querySelector('input').select();}});
-  document.querySelector('[data-follow-route]')?.addEventListener('click',async()=>{const next=current.lab.completed?current.labs.find(l=>!l.legacy&&l.unitId===current.selected&&!u.trained.includes(l.variant)):null;await request('select',{labId:next?.id||current.lab.id,entry:'recommended'});if(next&&current.lab.entry.status==='ready')request('practice',{labId:current.lab.id});});
-  document.querySelector('[data-verified-next]')?.addEventListener('click',async()=>{const selected=current.units.find(u=>u.id===current.selected),stage=selected.stage;const stageReady=!current.stages[stage]?.passed&&current.units.filter(u=>u.stage===stage).every(u=>u.passed);if(stageReady){await request('stage-exam',{stage});return;}const index=current.units.indexOf(selected);const next=current.units.slice(index+1).find(u=>!u.passed)||current.units.find(u=>!u.passed);if(next){await request('select',{unitId:next.id,entry:'recommended'});if(!['pending','active'].includes(current.lab.entry.status)&&!current.question)await request('practice',{labId:current.lab.id});}else document.querySelector('[data-view=evidence]')?.click();});
+  document.querySelector('[data-follow-route]')?.addEventListener('click',async()=>{const next=current.lab.completed?current.labs.find(l=>!l.legacy&&l.unitId===current.selected&&!u.trained.includes(l.variant)):null;const ready=await request('select',{labId:next?.id||current.lab.id,entry:'recommended'});if(next&&current.lab.entry.status==='ready')await startAvailablePractice(ready);});
+  document.querySelector('[data-verified-next]')?.addEventListener('click',async()=>{const selected=current.units.find(u=>u.id===current.selected),stage=selected.stage;const stageReady=!current.stages[stage]?.passed&&current.units.filter(u=>u.stage===stage).every(u=>u.passed);if(stageReady){await request('stage-exam',{stage});return;}const index=current.units.indexOf(selected);const next=current.units.slice(index+1).find(u=>!u.passed)||current.units.find(u=>!u.passed);if(next){await startAvailablePractice(await request('select',{unitId:next.id,entry:'recommended'}));}else document.querySelector('[data-view=evidence]')?.click();});
   document.querySelectorAll('[data-lab-open]').forEach(b=>b.onclick=()=>request('select',{labId:b.dataset.labOpen,entry:b.dataset.entry||'direct'}));
   const dq=current.lab.entry.question;
   if(dq){const key=(accountSession.enabled?accountSession.principal.id+':':'')+'devlabs-diagnostic:'+dq.id;let saved=localStorage.getItem(key)||'';const input=document.querySelector('#diagnostic-answer');if(input){input.value=saved;input.oninput=()=>localStorage.setItem(key,input.value);}document.querySelectorAll('[name=diagnostic-choice]').forEach(el=>{el.checked=el.value===saved;el.onchange=()=>localStorage.setItem(key,el.value);});document.querySelector('#diagnostic-submit').onclick=()=>{const answer=input?.value??document.querySelector('[name=diagnostic-choice]:checked')?.value;if(answer==null||!answer.trim()){document.querySelector('#route-error').textContent='请先填写诊断答案，或选择跳过。';return;}request('diagnostic-answer',{questionId:dq.id,answer});};}
@@ -342,6 +351,15 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    };
   }
  }
- request('resume').then(()=>{if(assignmentId&&attached())return request('teacher-practice',{assignmentId});if(labId&&attached()&&current.lab.id!==labId)return request('select',{labId});if(attached()&&current&&!current.question&&!(current.exam&&!current.exam.finished&&!current.exam.paused)&&!current.lab.completed&&!['pending','active'].includes(current.lab.entry.status))request('practice',{labId:current.lab.id});});
+ async function restore() {
+  if (!await request('resume') || !attached()) return;
+  if (assignmentId) return request('teacher-practice', { assignmentId });
+  if (labId && current.lab.id !== labId) return request('select', { labId });
+  if (!current.lab.completed && !(current.exam && !current.exam.finished && !current.exam.paused)) {
+   await startAvailablePractice(true);
+  }
+ }
+ host.querySelector('#route-retry').onclick = restore;
+ restore();
  return {async beforeLeave(){if(busy)throw new Error('当前操作正在保存，请稍后切换。');clearTimeout(timer);clearTimeout(draftTimer);await persistDraft();host?.querySelector('.auto-next')?.remove();if(project&&host.querySelector('#route-code'))await saveFile({allowConflict:canLeaveProjectDraft()});},dispose(){disposed=true;disposeStageHints();disposeReference();disposeFeedback();disposeDebug();editor?.dispose();editor=null;clearTimeout(timer);clearTimeout(draftTimer);}};
 }

@@ -142,6 +142,64 @@ test('S2 saves reject stale editor contents without overwriting local file chang
     await fs.writeFile(filePath, original);
   }
 });
+test('S2 does not grade or archive a project that changes during real validation', async () => {
+  const { project, projectPath, state } = (await api('state')).data;
+  const file = path.join(projectPath, 'store.cjs');
+  const ready = path.join(projectPath, 'data', 'validation-ready');
+  const release = path.join(projectPath, 'data', 'validation-release');
+  const blockedStore = project['store.cjs'] + `
+const originalCreate = module.exports.createStore;
+module.exports.createStore = function(file) {
+  const signal = require('node:fs');
+  const ready = ${JSON.stringify(ready)};
+  const release = ${JSON.stringify(release)};
+  if (!signal.existsSync(ready)) {
+    signal.writeFileSync(ready, '');
+    for (let index = 0; index < 100 && !signal.existsSync(release); index++) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  return originalCreate(file);
+};
+`;
+  const opened = await api('route', { action:'select', unitId:'store' });
+  if (opened.data.route.lab.entry.status === 'pending') await api('route', { action:'diagnostic-skip' });
+  const practice = await api('route', { action:'practice' });
+  assert.equal(practice.status, 200, practice.data.error);
+  const questionId = practice.data.route.question.id;
+  const attemptsBefore = (await api('teaching?unitId=store')).data.attempts.length;
+  try {
+    for (const [endpoint, body] of [
+      ['run', { id:'s2-store' }],
+      ['route', { action:'answer', questionId }]
+    ]) {
+      await fs.rm(ready, { force:true });
+      await fs.rm(release, { force:true });
+      await fs.writeFile(file, blockedStore);
+      const checking = api(endpoint, body);
+      let started = false;
+      for (let index = 0; index < 100 && !started; index++) {
+        started = await fs.stat(ready).then(() => true, () => false);
+        if (!started) await delay(20);
+      }
+      if (started) await fs.writeFile(file, project['store.cjs'] + '\n// external edit during validation');
+      await fs.writeFile(release, '');
+      const response = await checking;
+      assert.equal(started, true, 'validation process reached the exercise');
+      assert.equal(response.status, 400);
+      assert.match(response.data.error, /验收期间发生了变化/);
+    }
+    assert.equal((await api('state')).data.state.attempts.length, state.attempts.length);
+    assert.equal((await api('teaching?unitId=store')).data.attempts.length, attemptsBefore);
+    const finalRoute = (await api('route', { action:'resume' })).data.route;
+    assert.equal(finalRoute.question.id, questionId);
+    assert.deepEqual(finalRoute.units.find(unit => unit.id === 'store').trained, []);
+  } finally {
+    await fs.writeFile(file, project['store.cjs']);
+    await fs.rm(ready, { force:true });
+    await fs.rm(release, { force:true });
+  }
+});
 test('local origin and method restrictions, retest date and unconfigured AI are enforced', async () => {
   const response = await fetch(origin + '/api/draft', { method: 'POST', headers: { origin: 'https://evil.invalid', 'content-type': 'application/json' }, body: '{}' }); assert.equal(response.status, 403);
   assert.equal((await fetch(origin + '/api/draft', { method: 'POST', body: '{}' })).status, 415);

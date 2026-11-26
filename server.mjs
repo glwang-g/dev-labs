@@ -89,7 +89,11 @@ async function initialize() {
   }
 }
 async function files() { return Object.fromEntries(await Promise.all(projectFiles.map(async f => [f, await fs.readFile(path.join(PROJECT, f), 'utf8')]))); }
-async function projectHash() { const all = await files(); return digest(Object.fromEntries(editable.map(f => [f, all[f]]))); }
+async function snapshotProject() {
+  return Object.fromEntries(await Promise.all(editable.map(async file => [
+    file, await fs.readFile(path.join(PROJECT, file), 'utf8')
+  ])));
+}
 async function git(args) {
   return runCommand('git', [
     '--git-dir=' + path.join(PROJECT, '.git'), '--work-tree=' + PROJECT,
@@ -105,20 +109,25 @@ function parseOutput(output) {
   for (const line of output.trim().split('\n').reverse()) { try { return JSON.parse(line); } catch {} }
   return { error: output.slice(0, 3000) || '执行器未返回结果' };
 }
-async function evaluate(task, body) {
+async function evaluate(task, body, initialProject) {
   if (task.kind === 'project') {
+    const projectSnapshot = initialProject || await snapshotProject();
+    const sourceHash = digest(projectSnapshot);
     const result = await runCommand(process.execPath, ['--permission', `--allow-fs-read=${PROJECT}`, `--allow-fs-write=${path.join(PROJECT, 'data')}`, '--allow-net', '--max-old-space-size=96', path.join(PROJECT, 'checks.cjs'), task.id === 's2-store' ? 'store' : task.id === 's2-api' ? 'api' : 'all'], { cwd: PROJECT, timeout: 9000, env: {DEVLABS_CASE_SEED:String(task.caseSeed||1700),DEVLABS_ROUTE_EXAM:task.projectExam?'1':'0'} });
     const parsed = parseOutput(result.output);
-    if (parsed.error) return { passed: false, error: parsed.error, diagnostic:parsed.diagnostic||null, checks: [], sourceHash: await projectHash() };
     const checks = parsed.results || [];
-    if (task.id === 's2-delivery') {
+    if (!parsed.error && task.id === 's2-delivery') {
       const count = await git(['rev-list', '--count', 'HEAD']);
       const status = await git(['status', '--porcelain']);
-      const readme = (await files())['README.md'];
+      const readme = projectSnapshot['README.md'];
       checks.push({ name: '已有自己的提交且工作区干净', passed: Number(count.output.trim()) >= 2 && status.output.trim() === '' });
       checks.push({ name: '交付文档已补充（内容仍需人工复核）', passed: !readme.includes('TODO') && readme.length >= 220 });
     }
-    return { passed: result.code === 0 && checks.length > 0 && checks.every(c => c.passed), checks, projectEvidence: parsed.evidence || null, sourceHash: await projectHash() };
+    if (digest(await snapshotProject()) !== sourceHash) {
+      throw new Error('工程文件在验收期间发生了变化，本次未生成验收记录。请确认最新文件后重试。');
+    }
+    if (parsed.error) return { passed: false, error: parsed.error, diagnostic: parsed.diagnostic || null, checks, projectSnapshot, sourceHash };
+    return { passed: result.code === 0 && checks.length > 0 && checks.every(c => c.passed), checks, projectEvidence: parsed.evidence || null, projectSnapshot, sourceHash };
   }
   const code = task.kind === 'predict' ? task.starter : body.code;
   if (typeof code !== 'string' || code.length > 16000) throw new Error('代码不能为空或超过 16000 字符');
@@ -282,11 +291,12 @@ async function handle(req, res, url, principal) {
             const policy = completionPolicy(task, state.attempts, retest);
             if (body.submit && policy.mode === 'explain' && String(body.explanation || '').trim().length < 15) throw new Error('请用至少 15 个字解释思路、错误原因或验证方法');
             if (body.submit && policy.mode === 'check' && !task.completion.choices.some(c => c.id === body.checkAnswer)) throw new Error('请选择一道简短检查的答案');
-            const requestHash=digest({project:task.kind==='project'?await projectHash():null,id:task.id,code:body.code,prediction:body.prediction,explanation:body.explanation,checkAnswer:body.checkAnswer,submit:body.submit});
+            const initialProject=task.kind==='project'?await snapshotProject():null;
+            const requestHash=digest({project:initialProject?digest(initialProject):null,id:task.id,code:body.code,prediction:body.prediction,explanation:body.explanation,checkAnswer:body.checkAnswer,submit:body.submit});
             if(body.requestId && state.requests?.[body.requestId]) {const saved=state.requests[body.requestId];if(saved.hash!==requestHash)throw new Error('重复请求的内容不一致');return json(res,200,saved.result);}
             moveTask(task.id,'run');await persist();
             let result;
-            try { result = await evaluate(task, body); } catch(error) {moveTask(task.id,'fail');await persist();throw error;}
+            try { result = await evaluate(task, body, initialProject); } catch(error) {moveTask(task.id,'fail');await persist();throw error;}
             if(task.id==='s0-branch' && result.output!==undefined) {
               const bound=bindLesson(task,body.prediction,result.output,crypto.randomUUID(),result.sourceHash);
               state.experiments ||= {};state.experiments[bound.session.id]=bound.session;
@@ -294,7 +304,6 @@ async function handle(req, res, url, principal) {
               result.checks.push({name:'场景步进与真实程序输出一致',passed:bound.matchesExecution});
               result.passed=result.passed && bound.matchesExecution;
             }
-            if (task.kind === 'project') result.projectSnapshot = Object.fromEntries(Object.entries(await files()).filter(([f]) => editable.includes(f)));
             const checkPassed = policy.mode === 'check' && body.submit ? body.checkAnswer === task.completion.answer : null;
             const submitted = result.passed && (policy.mode === 'direct' || Boolean(body.submit) && (policy.mode === 'explain' || checkPassed));
             const completion = { ...policy, checkAnswer: policy.mode === 'check' ? String(body.checkAnswer || '') : '', checkPassed };

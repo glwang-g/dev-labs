@@ -111,6 +111,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
   const root = document.querySelector('#club-root');
   let project, disposed = false, busy = false, timer, cleanupEditor;
   let savedBody, pending, activeSave, conflict;
+  let transition;
 
   function paint() {
     cleanupEditor?.();
@@ -242,13 +243,20 @@ export function bindClub({ post, deviceStore, onRoute }) {
         !confirm('将恢复第二关确认的反例，并把当前回归文件备份到练习仓库外。继续吗？')) return;
     clearTimeout(timer);
     const body = collect(), step = project.step;
+    const isTransition = action === 'next' || action === 'deliver';
+    if (isTransition) {
+      const payload = JSON.stringify({ action, ...body });
+      if (transition?.payload !== payload) transition = { payload, id: crypto.randomUUID() };
+    }
     root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = true);
     busy = true;
     try {
       await activeSave?.catch(() => {});
       const updated = await post('/api/club-project', {
-        ...body, baseCode: savedBody?.code, baseForm: savedBody?.form, action
+        ...body, baseCode: savedBody?.code, baseForm: savedBody?.form, action,
+        requestId: isTransition ? transition.id : undefined
       });
+      if (isTransition) transition = null;
       clearBackup(pending?.raw);
       pending = null;
       project = updated;

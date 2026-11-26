@@ -54,6 +54,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
   const file = question.kind === 'project' ? filename : null;
   const body = {
    action:'lab-draft',
+   ackOnly:true,
    labId:current.lab.id,
    questionId:question.id,
    code:projectConflict?.code ?? host.querySelector('#route-code')?.value ?? '',
@@ -72,8 +73,9 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    const data = await response.json();
    if (!response.ok) throw new Error(data.error);
    if (file && current?.question?.id === question.id) {
-    current.lab.draft = data.route.lab.draft;
-    current.lab.projectDrafts = data.route.lab.projectDrafts;
+    current.lab.draft = data.draft;
+    current.lab.projectDrafts ||= {};
+    current.lab.projectDrafts[file] = data.draft;
    }
   };
   draftQueue = draftQueue.catch(()=>{}).then(write);

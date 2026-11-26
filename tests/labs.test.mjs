@@ -26,13 +26,15 @@ test('open Labs diagnose optional prerequisites, preserve separate scenes and dr
   const appDraft='// unsaved HTTP draft';
   const readmeDraft='# Draft from the README tab';
   await api('lab-draft',{labId:labId('http'),questionId:httpQuestion,code:appDraft,file:'app.cjs',baseCode:r.project['app.cjs']});
-  r=await api('lab-draft',{labId:labId('http'),questionId:httpQuestion,code:readmeDraft,file:'README.md',baseCode:r.project['README.md']});
+  const saved=await api('lab-draft',{labId:labId('http'),questionId:httpQuestion,code:readmeDraft,file:'README.md',baseCode:r.project['README.md'],ackOnly:true});
+  assert.equal(saved.saved,true);assert.equal(saved.draft.code,readmeDraft);assert.equal(saved.route,undefined);assert.equal(saved.project,undefined);
+  r=await api('resume');
   assert.equal(r.route.lab.draft.file,'README.md');
   assert.equal(r.route.lab.projectDrafts['app.cjs'].code,appDraft);
   assert.equal(r.route.lab.projectDrafts['README.md'].code,readmeDraft);
   assert.equal(r.route.lab.savedDrafts.length,0);
   r=await api('select',{labId:labId('values',3)});assert.equal(r.route.lab.entry.status,'ready');r=await api('practice',{labId:labId('values',3)});const valuesQuestion=r.route.question;
-  await api('lab-draft',{labId:labId('values',3),questionId:valuesQuestion.id,answer:'my prediction'});
+  assert.deepEqual(await api('lab-draft',{labId:labId('values',3),questionId:valuesQuestion.id,answer:'my prediction',ackOnly:true}),{saved:true});
   r=await api('answer',{questionId:valuesQuestion.id,answer:'wrong'});assert.equal(r.route.lab.lastResult.passed,false);
   r=await api('select',{labId:labId('http')});assert.equal(r.route.question.id,httpQuestion);assert.equal(r.route.lab.projectDrafts['app.cjs'].code,appDraft);assert.equal(r.route.lab.entry.status,'gaps');
   r=await api('select',{labId:labId('values',3)});assert.equal(r.route.question.id,valuesQuestion.id);assert.equal(r.route.lab.draft.answer,'my prediction');assert.equal(r.route.lab.lastResult.passed,false);

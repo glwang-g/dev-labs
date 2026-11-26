@@ -29,14 +29,25 @@ const BASE = await fs.realpath(requestedData);
 export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}, home = BASE } = {}) {
   return new Promise(resolve => {
     const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: home, LANG: 'en_US.UTF-8', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
-    let output = '', expired = false, settled = false;
+    let output = '', expired = false, outputTooLarge = false, settled = false;
     const finish = result => { if (!settled) { settled = true; clearTimeout(timer); resolve(result); } };
     const timer = setTimeout(() => { expired = true; child.kill('SIGKILL'); }, timeout);
-    const capture = chunk => { output += chunk; if (output.length > 60000) { output = output.slice(0, 60000); child.kill('SIGKILL'); } };
+    const capture = chunk => {
+      if (outputTooLarge) return;
+      output += chunk;
+      if (output.length > 60000) {
+        outputTooLarge = true;
+        output = '';
+        child.kill('SIGKILL');
+      }
+    };
     child.stdout.setEncoding('utf8').on('data', capture);
     child.stderr.setEncoding('utf8').on('data', capture);
     child.on('error', e => finish({ code: 1, output: e.message }));
-    child.on('close', code => finish({ code, output: expired ? '执行超时，已停止。' : output }));
+    child.on('close', code => finish({
+      code: outputTooLarge ? null : code,
+      output: outputTooLarge ? '执行输出超过 60000 字符上限。请减少日志或分段查看改动。' : expired ? '执行超时，已停止。' : output
+    }));
     child.stdin.on('error', () => {}); child.stdin.end(input || '');
   });
 }

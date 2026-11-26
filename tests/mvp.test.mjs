@@ -61,6 +61,12 @@ test('JSON requests and the code runner preserve UTF-8 characters split across s
   const result = await command(process.execPath, ['-e', splitOutput]);
   assert.deepEqual(result, { code: 0, output: '候补 🎟️' });
 });
+test('Oversized command output is replaced with an actionable message', async () => {
+  const result = await command(process.execPath, ['-e', "process.stdout.write('x'.repeat(65000)); setTimeout(() => {}, 1000);"]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /输出超过 60000 字符上限/);
+  assert.ok(result.output.length < 100);
+});
 test('S0 requires prediction, rejects a wrong answer and records explanation separately', async () => {
   assert.equal((await api('run', { id: 's0-state' })).status, 400);
   const wrong = await api('run', { id: 's0-state', prediction: '3000' }); assert.equal(wrong.data.passed, false); assert.equal(wrong.data.output, '2400');

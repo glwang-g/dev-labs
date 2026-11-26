@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'devlabs-test-'));
 process.env.DEVLABS_DATA_DIR = temp;
 const { initialize, createServer, command } = await import('../server.mjs');
@@ -20,6 +25,41 @@ test('curriculum, static resources and persistence are available', async () => {
   assert.equal((await api('state')).data.state.drafts['s1-total'].code, 'saved');
   const stored = JSON.parse(await fs.readFile(path.join(temp, 'state.json'), 'utf8'));
   assert.equal(stored.drafts['s1-total'].code, 'saved');
+});
+test('JSON requests and the code runner preserve UTF-8 characters split across stream chunks', async () => {
+  const original = '简短说明：候补 🎟️';
+  const draft = Buffer.from(JSON.stringify({ id: 's1-total', code: original }));
+  const split = draft.indexOf(Buffer.from('候')) + 1;
+  const request = http.request(origin + '/api/draft', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' }
+  });
+  const received = once(request, 'response');
+  request.write(draft.subarray(0, split));
+  await delay(60);
+  request.end(draft.subarray(split));
+  const [response] = await received;
+  response.resume();
+  await once(response, 'end');
+  assert.equal(response.statusCode, 200);
+  assert.equal((await api('state')).data.state.drafts['s1-total'].code, original);
+
+  const runner = fileURLToPath(new URL('../lib/code-runner.mjs', import.meta.url));
+  const payload = Buffer.from(JSON.stringify({ code: `console.log(${JSON.stringify(original)})` }));
+  const boundary = payload.indexOf(Buffer.from('🎟')) + 2;
+  const child = spawn(process.execPath, [runner], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const finished = once(child, 'close');
+  child.stdin.write(payload.subarray(0, boundary));
+  await delay(100);
+  child.stdin.end(payload.subarray(boundary));
+  const output = [];
+  for await (const chunk of child.stdout) output.push(chunk);
+  assert.deepEqual(await finished, [0, null]);
+  assert.equal(JSON.parse(Buffer.concat(output)).output, original);
+
+  const splitOutput = "const bytes = Buffer.from('候补 🎟️'); process.stdout.write(bytes.subarray(0, 2)); setTimeout(() => process.stdout.write(bytes.subarray(2)), 100);";
+  const result = await command(process.execPath, ['-e', splitOutput]);
+  assert.deepEqual(result, { code: 0, output: '候补 🎟️' });
 });
 test('S0 requires prediction, rejects a wrong answer and records explanation separately', async () => {
   assert.equal((await api('run', { id: 's0-state' })).status, 400);

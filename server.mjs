@@ -32,8 +32,9 @@ export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}
     let output = '', expired = false, settled = false;
     const finish = result => { if (!settled) { settled = true; clearTimeout(timer); resolve(result); } };
     const timer = setTimeout(() => { expired = true; child.kill('SIGKILL'); }, timeout);
-    const capture = chunk => { output += chunk.toString(); if (output.length > 60000) { output = output.slice(0, 60000); child.kill('SIGKILL'); } };
-    child.stdout.on('data', capture); child.stderr.on('data', capture);
+    const capture = chunk => { output += chunk; if (output.length > 60000) { output = output.slice(0, 60000); child.kill('SIGKILL'); } };
+    child.stdout.setEncoding('utf8').on('data', capture);
+    child.stderr.setEncoding('utf8').on('data', capture);
     child.on('error', e => finish({ code: 1, output: e.message }));
     child.on('close', code => finish({ code, output: expired ? '执行超时，已停止。' : output }));
     child.stdin.on('error', () => {}); child.stdin.end(input || '');
@@ -41,7 +42,12 @@ export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}
 }
 function json(res, status, value) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); }
 async function bodyOf(req) {
-  let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 100000) throw new Error('请求内容过大'); }
+  let body = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 100000) throw new Error('请求内容过大');
+  }
   return body ? JSON.parse(body) : {};
 }
 function createWorkspace(DATA) {

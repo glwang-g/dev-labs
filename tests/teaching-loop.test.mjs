@@ -37,8 +37,13 @@ test('teacher observes a failed exam, assigns concept practice, reviews changes,
   while(!r.route.exam.finished)r=await route('answer',{questionId:r.route.question.id,answer:solve(r.route.question)});
   detail=await get('/api/teaching?unitId=values');assert.equal(detail.assessments.length,1);assert.equal(detail.attempts.length,8);assert.equal(detail.attempts[0].hintsUsed,1);assert.equal(detail.attempts.find(a=>a.examId===examId&&!a.passed).answer,'wrong');assert.ok(detail.attempts[0].sourceHash);assert.equal(r.route.units[0].passed,false);
   const note='学生能够追踪旧值，但是混淆了乘法与加法的执行顺序。';
-  const observation=(await teach('observe',{unitId:'values',assessmentId:examId,kind:'review',outcome:'needs-practice',help:'hint',prompt:'先乘再加和先加再乘有什么差别？',note})).result;
+  const observedRequest={requestId:crypto.randomUUID(),unitId:'values',assessmentId:examId,kind:'review',outcome:'needs-practice',help:'hint',prompt:'先乘再加和先加再乘有什么差别？',note};
+  const observation=(await teach('observe',observedRequest)).result;
   assert.equal(observation.assessmentId,examId);
+  await initialize();
+  assert.deepEqual((await teach('observe',observedRequest)).result,observation);
+  await teach('observe',{...observedRequest,note:'相同请求编号不能改写此前已保存的观察。'},409);
+  assert.equal((await get('/api/teaching?unitId=values')).teaching.observations.length,1);
   await teach('assign',{unitId:'values',variant:1,requiredPasses:2,reason:'重复创建相同概念的任务应被拒绝。'},400);
   await teach('assign',{unitId:'http',variant:9,requiredPasses:2,reason:'不存在的概念不能用于创建指定补练任务。'},400);
   await teach('review-assignment',{assignmentId:assignedDuring.id,verdict:'confirmed',note:'还没有完成指定补练，不能直接确认理解。'},400);
@@ -47,7 +52,9 @@ test('teacher observes a failed exam, assigns concept practice, reviews changes,
   assert.equal(r.teaching.assignments[0].completedPasses,1);await route('answer',{questionId:q.id,answer:solve(q)},400);
   r=await route('teacher-practice',{assignmentId:assignedDuring.id});assert.notEqual(r.route.question.id,q.id);r=await route('answer',{questionId:r.route.question.id,answer:solve(r.route.question)});
   assert.equal(r.teaching.assignments[0].status,'awaiting-review');assert.equal(r.route.units[0].passed,false);assert.equal(r.route.units[0].needs,2,'unrelated teacher practice cannot clear the failed concept');
-  await teach('review-assignment',{assignmentId:assignedDuring.id,verdict:'needs-practice',note:'换成新的表达式后仍不能解释更新顺序，需要再次验证。',help:'none'});
+  const reviewRequest={requestId:crypto.randomUUID(),assignmentId:assignedDuring.id,verdict:'needs-practice',note:'换成新的表达式后仍不能解释更新顺序，需要再次验证。',help:'none'};
+  const review=(await teach('review-assignment',reviewRequest)).result;
+  assert.deepEqual((await teach('review-assignment',reviewRequest)).result,review);
   let state=(await get('/api/state')).state;assert.equal(state.teaching.assignments[0].round,2);assert.equal(state.teaching.assignments[0].completedPasses,0);
   for(let i=0;i<2;i++){r=await route('teacher-practice',{assignmentId:assignedDuring.id});r=await route('answer',{questionId:r.route.question.id,answer:solve(r.route.question)});}
   await teach('review-assignment',{assignmentId:assignedDuring.id,verdict:'confirmed',prompt:'把乘数改成三，先预测再运行。',help:'none',note:'学生独立解释了更新顺序，并且正确预测和验证了新的表达式。'});

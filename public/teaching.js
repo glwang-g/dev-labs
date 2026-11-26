@@ -7,6 +7,7 @@ const helps={none:'没有帮助',hint:'教师或内置提示',ai:'AI 辅助',ext
 const states={assigned:'待开始',working:'补练中','awaiting-review':'待教师追问',completed:'教师已完成复核'};
 const kinds={baseline:'开始前基线',difficulty:'训练卡点',transfer:'陌生变式',delayed:'延迟表现',review:'现场追问'};
 const drafts=new Map();
+const submissions=new Map();
 const verdictClass=item=>item.reviewOutcome==='confirmed'||item.reviewPassed||item.passed?'passed':item.status==='unassessed'&&item.reviewOutcome!=='needs-practice'?'unassessed':'failed';
 const evaluationLabel=item=>item.reviewOutcome==='confirmed'||item.reviewPassed?'人工核对确认':item.status==='unassessed'&&item.reviewOutcome!=='needs-practice'?'自动无法评估':item.passed?'通过':'待补练';
 export const teachingMarkup=()=>`<div class="intro"><div><div class="eyebrow">LEARNING DETAIL</div><h1>从一次作答，走到下一次进步。</h1><p>查看尝试与考核，记录现场追问，安排补练，再回来检查变化。</p></div></div><div id="teaching-root">正在读取学习详情…</div>`;
@@ -26,11 +27,46 @@ function attemptMarkup(a){
 export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
  const root=document.querySelector('#teaching-root');let selected=unitId,report,busy=false,disposed=false;
  const attached=()=>!disposed&&root.isConnected;
- const draftKey=form=>selected+':'+form.id;
+ const draftKey=form=>JSON.stringify([accountSession.principal?.id,accountSession.learnerId,selected,form.id]);
  function capture(){for(const form of root.querySelectorAll('form'))drafts.set(draftKey(form),Object.fromEntries(new FormData(form)));}
  function restore(){for(const form of root.querySelectorAll('form')){for(const [key,value] of Object.entries(drafts.get(draftKey(form))||{})){const input=form.elements.namedItem(key);if(input)input.value=value;}}}
- async function load(){const requested=selected;const r=await apiFetch('/api/teaching?unitId='+encodeURIComponent(requested));const data=await r.json();if(!r.ok)throw new Error(data.error);if(!attached()||requested!==selected)return;report=data;draw();}
- async function submit(body,form){if(busy)return;capture();busy=true;const controls=[...root.querySelectorAll('button,input,textarea,select')].map(el=>({el,disabled:el.disabled}));controls.forEach(x=>x.el.disabled=true);try{const r=await apiFetch('/api/teaching',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw new Error(data.error);if(form)drafts.delete(draftKey(form));await load();if(attached())root.querySelector('#teaching-status').textContent='已保存，学生工作台同步显示。';}catch(e){if(attached())root.querySelector('#teaching-status').textContent=e.message;controls.forEach(x=>x.el.disabled=x.disabled);}finally{busy=false;}}
+ async function load(beforeDraw){const requested=selected;const r=await apiFetch('/api/teaching?unitId='+encodeURIComponent(requested));const data=await r.json();if(!r.ok)throw new Error(data.error);if(!attached()||requested!==selected)return;report=data;beforeDraw?.();draw();}
+ async function submit(body,form) {
+  if (busy) return;
+  capture();
+  const key = draftKey(form);
+  const payload = JSON.stringify(body);
+  let submission = submissions.get(key);
+  if (submission?.payload !== payload) {
+   submission = { payload, requestId: crypto.randomUUID(), saved: false };
+   submissions.set(key, submission);
+  }
+  busy = true;
+  const controls = [...root.querySelectorAll('button,input,textarea,select')].map(el => ({el,disabled:el.disabled}));
+  controls.forEach(x => x.el.disabled = true);
+  try {
+   if (!submission.saved) {
+    const response = await apiFetch('/api/teaching', {
+     method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({...body,requestId:submission.requestId})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    submission.saved = true;
+   }
+   await load(() => {
+    drafts.delete(key);
+    submissions.delete(key);
+   });
+   if (attached()) root.querySelector('#teaching-status').textContent = '已保存，学生工作台同步显示。';
+  } catch (error) {
+   if (attached()) root.querySelector('#teaching-status').textContent = submission.saved
+    ? '记录已保存，详情暂时未刷新。再次提交可刷新详情。'
+    : error.message;
+   controls.forEach(x => x.el.disabled = x.disabled);
+  } finally {
+   busy = false;
+  }
+ }
  function draw(){
   const u=report.units.find(u=>u.id===selected)||report.units[0];selected=u.id;onUnitChange(selected);
   const assessments=report.assessments,observations=report.teaching.observations.filter(o=>o.unitId===u.id),assignments=report.teaching.assignments.filter(a=>a.unitId===u.id);

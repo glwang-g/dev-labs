@@ -69,7 +69,7 @@ const projectFiles = [...editable, 'package.json', 'start.cjs', 'checks.cjs'];
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 let state, busy = false;
-function outwardState(){return {...state,teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};}
+function outwardState(){const {teachingReceipts,...visible}=state;return {...visible,teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};}
 function record(action, payload = {}) { state.learningEvents ||= []; state.learningEvents.push({ sequence: state.learningEvents.length + 1, at: now(), actor: 'learner', action, ...payload }); }
 async function persist() {
   await fs.writeFile(path.join(DATA, 'state.json.tmp'), JSON.stringify(state, null, 2));
@@ -206,7 +206,28 @@ async function handle(req, res, url, principal) {
             await persist();
             return json(res, 200, { saved: true, feedback: sent });
           }
-          if(url.pathname==='/api/teaching'){const result=handleTeaching(state,body,publicRoute(state.route));await persist();return json(res,200,{saved:true,result,teaching:publicTeaching(state)});}
+          if (url.pathname === '/api/teaching') {
+            const { requestId, ...action } = body;
+            if (requestId !== undefined && (typeof requestId !== 'string' ||
+                !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId))) {
+              throw new Error('教学请求编号无效。');
+            }
+            const receiptKey = requestId && digest({ owner: principal?.id ?? null, requestId });
+            const actionHash = receiptKey && digest(Object.entries(action).sort(([a], [b]) => a.localeCompare(b)));
+            const receipt = receiptKey && state.teachingReceipts?.find(entry => entry.key === receiptKey);
+            if (receipt) {
+              if (receipt.actionHash !== actionHash) return json(res, 409, { error: '同一教学请求已保存，内容不能更改。' });
+              return json(res, 200, { saved: true, result: receipt.result, teaching: publicTeaching(state) });
+            }
+            const result = handleTeaching(state, action, publicRoute(state.route));
+            if (receiptKey) {
+              state.teachingReceipts = [...(state.teachingReceipts || []), {
+                key: receiptKey, actionHash, result: structuredClone(result)
+              }].slice(-100);
+            }
+            await persist();
+            return json(res, 200, { saved: true, result, teaching: publicTeaching(state) });
+          }
           if (url.pathname === '/api/club-project') {
             const result = await handleClubProject(state, body);
             await persist();

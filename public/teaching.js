@@ -10,7 +10,7 @@ const drafts=new Map();
 const submissions=new Map();
 const verdictClass=item=>item.reviewOutcome==='confirmed'||item.reviewPassed||item.passed?'passed':item.status==='unassessed'&&item.reviewOutcome!=='needs-practice'?'unassessed':'failed';
 const evaluationLabel=item=>item.reviewOutcome==='confirmed'||item.reviewPassed?'人工核对确认':item.status==='unassessed'&&item.reviewOutcome!=='needs-practice'?'自动无法评估':item.passed?'通过':'待补练';
-export const teachingMarkup=()=>`<div class="intro"><div><div class="eyebrow">LEARNING DETAIL</div><h1>从一次作答，走到下一次进步。</h1><p>查看尝试与考核，记录现场追问，安排补练，再回来检查变化。</p></div></div><div id="teaching-root">正在读取学习详情…</div>`;
+export const teachingMarkup=()=>`<div class="intro"><div><div class="eyebrow">LEARNING DETAIL</div><h1>从一次作答，走到下一次进步。</h1><p>查看尝试与考核，记录现场追问，安排补练，再回来检查变化。</p></div></div><div id="teaching-root"><p id="teaching-load-status" role="status">正在读取学习详情…</p><button id="teaching-retry" hidden>重新读取</button></div>`;
 function reviewMarkup(review){return `<div class="teacher-note"><strong>第 ${review.round} 轮 · ${review.verdict==='confirmed'?'已展示理解':'继续补练'}</strong><p>${esc(review.note)}</p>${review.prompt?`<p>追问：${esc(review.prompt)}</p>`:''}<span class="muted">${date(review.at)} · ${helps[review.help]||'未记录帮助'} · 教师观察</span></div>`;}
 export function studentFeedbackMarkup(teaching={observations:[],assignments:[]},activeExam=false){
  const pending=teaching.assignments.filter(a=>a.status!=='completed'),completed=teaching.assignments.filter(a=>a.status==='completed');
@@ -25,14 +25,28 @@ function attemptMarkup(a){
  return `<details class="attempt-detail"><summary><span class="${verdictClass(a)}">${a.status==='unassessed'||a.reviewOutcome?esc(evaluationLabel(a)):a.passed?'✓ 通过':'↳ 待修正'}</span> · ${esc(a.question.concept||'综合应用')} · ${label} · ${date(a.at)}</summary><p>${esc(a.question.brief)}</p>${a.question.context?'<details><summary>本次题目输入与输出约定</summary>'+contextMarkup(a.question.context)+'</details>':''}${a.legacy?'<p class="muted">升级前保留的考核记录；缺失的时间、提示与工程快照不作补造。</p>':''}${a.question.options?`<ol start="0">${a.question.options.map(o=>`<li>${esc(o)}</li>`).join('')}</ol>`:''}${a.studentTests?.length?'<p>本次完整验收包含 '+a.studentTests.length+' 个学生自建回归用例。</p>':''}${a.code?`<p class="field-label">${a.question.kind==='predict'?'题目程序':'学生提交代码'}</p><pre class="terminal">${esc(a.code)}</pre>`:''}${a.answer!==null?`<p>学生答案：<strong>${esc(a.answer)}</strong></p>`:''}${a.output!==undefined?`<p>真实输出：${esc(a.output)}</p>`:''}${a.error?`<pre class="terminal ${a.status==='unassessed'?'unassessed':'failed'}">${esc(a.error)}</pre>`:''}${a.projectSnapshot?`<details><summary>本次工程快照</summary>${Object.entries(a.projectSnapshot).map(([file,code])=>`<p>${esc(file)}</p><pre class="terminal">${esc(code)}</pre>`).join('')}</details>`:''}${a.checks?.length?`<details ${a.passed?'':'open'}><summary>验收检查（${a.checks.filter(c=>c.passed).length}/${a.checks.length}）</summary>${a.checks.map(c=>`<div class="check"><span class="${c.status==='unassessed'?'unassessed':c.passed?'passed':'failed'}">${c.status==='unassessed'?'?':c.passed?'✓':'×'}</span><div>${esc(c.name)}${!c.passed?`<pre class="check-detail">${esc(c.detail||JSON.stringify({input:c.input,actual:c.actual,expected:c.expected},null,2))}</pre>`:''}</div></div>`).join('')}</details>`:''}<p class="muted">本题提示 ${a.hintsUsed||0} 次 · 知识点查阅 ${a.knowledgeViews||0} 次${a.sourceHash?' · 代码摘要 '+esc(a.sourceHash.slice(0,12)):''}</p></details>`;
 }
 export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
- const root=document.querySelector('#teaching-root');let selected=unitId,report,busy=false,disposed=false;
+ const root=document.querySelector('#teaching-root');let selected=unitId,report,operation,disposed=false;
  const attached=()=>!disposed&&root.isConnected;
  const draftKey=form=>JSON.stringify([accountSession.principal?.id,accountSession.learnerId,selected,form.id]);
  function capture(){for(const form of root.querySelectorAll('form'))drafts.set(draftKey(form),Object.fromEntries(new FormData(form)));}
  function restore(){for(const form of root.querySelectorAll('form')){for(const [key,value] of Object.entries(drafts.get(draftKey(form))||{})){const input=form.elements.namedItem(key);if(input)input.value=value;}}}
- async function load(beforeDraw){const requested=selected;const r=await apiFetch('/api/teaching?unitId='+encodeURIComponent(requested));const data=await r.json();if(!r.ok)throw new Error(data.error);if(!attached()||requested!==selected)return;report=data;beforeDraw?.();draw();}
+ async function load(requested=selected,beforeDraw){
+  const response=await apiFetch('/api/teaching?unitId='+encodeURIComponent(requested));
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error);
+  if(!attached())return;
+  report=data;
+  selected=requested;
+  beforeDraw?.();
+  draw();
+ }
+ function disableControls(){
+  const controls=[...root.querySelectorAll('button,input,textarea,select')].map(el=>({el,disabled:el.disabled}));
+  controls.forEach(({el})=>el.disabled=true);
+  return ()=>controls.forEach(({el,disabled})=>el.disabled=disabled);
+ }
  async function submit(body,form) {
-  if (busy) return;
+  if (operation) return;
   capture();
   const key = draftKey(form);
   const payload = JSON.stringify(body);
@@ -41,9 +55,8 @@ export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
    submission = { payload, requestId: crypto.randomUUID(), saved: false };
    submissions.set(key, submission);
   }
-  busy = true;
-  const controls = [...root.querySelectorAll('button,input,textarea,select')].map(el => ({el,disabled:el.disabled}));
-  controls.forEach(x => x.el.disabled = true);
+  operation = 'submit';
+  const enable = disableControls();
   try {
    if (!submission.saved) {
     const response = await apiFetch('/api/teaching', {
@@ -53,7 +66,7 @@ export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
     if (!response.ok) throw new Error(data.error);
     submission.saved = true;
    }
-   await load(() => {
+   await load(selected, () => {
     drafts.delete(key);
     submissions.delete(key);
    });
@@ -62,9 +75,9 @@ export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
    if (attached()) root.querySelector('#teaching-status').textContent = submission.saved
     ? '记录已保存，详情暂时未刷新。再次提交可刷新详情。'
     : error.message;
-   controls.forEach(x => x.el.disabled = x.disabled);
   } finally {
-   busy = false;
+   enable();
+   operation = null;
   }
  }
  function draw(){
@@ -84,12 +97,48 @@ export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
   <section class="panel teaching-section"><div class="panel-head">教师观察历史<span class="muted">与自动验收分开记录</span></div><div class="below-body">${observations.slice().reverse().map(o=>`<article class="teacher-note"><strong>${kinds[o.kind]} · ${outcomes[o.outcome]}</strong>${o.prompt?`<p>追问：${esc(o.prompt)}</p>`:''}<p>${esc(o.note)}</p><p class="muted">${date(o.at)} · ${helps[o.help]}</p></article>`).join('')||'<p>尚无现场观察。</p>'}</div></section>`;
   restore();
   root.querySelectorAll('[data-evaluation-review]').forEach(form=>form.onsubmit=e=>{e.preventDefault();submit({action:'resolve-evaluation',evaluationId:form.dataset.evaluationReview,note:form.elements.note.value,verdict:e.submitter.value},form);});
-  root.querySelector('#teaching-unit').onchange=async e=>{capture();selected=e.target.value;try{await load();}catch(error){root.querySelector('#teaching-status').textContent=error.message;}};
+  root.querySelector('#teaching-unit').onchange=async event=>{
+   if(operation)return;
+   const picker=event.currentTarget;
+   capture();
+   operation='load';
+   const enable=disableControls();
+   root.querySelector('#teaching-status').textContent='正在读取所选单元…';
+   try { await load(picker.value); }
+   catch(error) {
+    if(attached()){
+     picker.value=selected;
+     root.querySelector('#teaching-status').textContent='切换失败。仍在原单元：'+error.message;
+    }
+   } finally {
+    enable();
+    operation=null;
+   }
+  };
   root.querySelectorAll('form').forEach(form=>{form.addEventListener('input',capture);form.addEventListener('change',capture);});
   root.querySelector('#observation-form').onsubmit=e=>{e.preventDefault();submit({action:'observe',unitId:selected,...Object.fromEntries(new FormData(e.target))},e.target);};
   root.querySelector('#assignment-form').onsubmit=e=>{e.preventDefault();submit({action:'assign',unitId:selected,...Object.fromEntries(new FormData(e.target))},e.target);};
   root.querySelectorAll('[data-assignment-review]').forEach(form=>form.onsubmit=e=>{e.preventDefault();submit({action:'review-assignment',assignmentId:form.dataset.assignmentReview,...Object.fromEntries(new FormData(form)),verdict:e.submitter.value},form);});
  }
- load().catch(e=>{if(attached())root.textContent='读取失败：'+e.message;});
- return {async beforeLeave(){if(busy)throw new Error('教师记录正在保存，请稍后切换。');capture();},dispose(){disposed=true;}};
+ const retry=root.querySelector('#teaching-retry');
+ const loadStatus=root.querySelector('#teaching-load-status');
+ async function open(){
+  if(operation)return;
+  operation='load';
+  retry.disabled=true;
+  loadStatus.textContent='正在读取学习详情…';
+  try { await load(); }
+  catch(error) {
+   if(attached()){
+    loadStatus.textContent='读取失败：'+error.message;
+    retry.hidden=false;
+   }
+  } finally {
+   retry.disabled=false;
+   operation=null;
+  }
+ }
+ retry.onclick=open;
+ open();
+ return {async beforeLeave(){if(operation==='submit')throw new Error('教师记录正在保存，请稍后切换。');if(!operation)capture();},dispose(){disposed=true;}};
 }

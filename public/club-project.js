@@ -1,4 +1,5 @@
 import { bindCodeEditor } from './code-editor.js';
+import { pendingRequest } from './pending-request.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -36,16 +37,40 @@ const challengeStatus = {
   'invalid-input': '名单需要使用不重复的人名，且取消者必须在候补名单中。',
   'wrong-expectation': '这个预期结果与需求不一致。',
   'baseline-unverified': '这次未能验证反例，请重新提交。',
+  'syntax-error': '代码有语法错误，检查未开始。请修正代码后重试。',
+  timeout: '执行超时，检查未完成。请核对循环或等待条件后重试。',
+  'code-error': '代码执行遇到错误，检查未完成。请修正后重试。',
+  'execution-unavailable': '本次检查未能完成，请重试。未判定新规则对错。',
   accepted: '反例已确认。现在可以修改代码。',
   'variant-failed': '新规则或自建反例尚未通过。可以修改后重新提交。',
   'regression-failed': '新规则通过，原有报名与取消回归未全部通过。'
 };
 
+function challengeResult(result, location) {
+  if (!result) return '';
+  return `<div id="club-challenge-result" role="status"><p>${esc(challengeStatus[result])}</p>
+    ${location ? `<button type="button" id="club-error-line">定位到第 ${location.line} 行${location.approximate?'附近':''}</button>` : ''}</div>`;
+}
+
+function retestMarkup(retest) {
+  const title = `<h3>${esc(retest.title)}</h3>`;
+  if (retest.passedAt) return `${title}<p class="passed">复测通过 · ${retest.checks} 次验收</p>
+    <details><summary>回看复测代码</summary><pre class="terminal">${esc(retest.code)}</pre></details>`;
+  if (retest.code === undefined) return title + (retest.available
+    ? '<button data-club-action="challenge-retest-start">开始延迟复测</button>'
+    : `<p>开放时间 ${esc(new Date(retest.dueAt).toLocaleString('zh-CN'))}</p>`);
+  return `${title}<p>${esc(retest.brief)}</p>
+    <label class="field-label">复测代码<textarea class="text-field" id="club-code" rows="9" spellcheck="false">${esc(retest.code)}</textarea></label>
+    <button class="primary" data-club-action="challenge-retest-check">验收复测</button>
+    ${challengeResult(retest.result,retest.location)}`;
+}
+
 function challengeMarkup(challenge) {
   const title = '<h3>独立挑战：候补者主动取消</h3>';
   if (!challenge) return `${title}<p>先写反例，再修改规则并运行新旧回归。</p><button data-club-action="challenge-start">开始独立挑战</button>`;
   if (challenge.passedAt) return `${title}<p class="passed">学员反例、新规则和原项目回归均通过。</p>
-    <details><summary>回看挑战代码</summary><pre class="terminal">${esc(challenge.draft.code)}</pre></details>`;
+    <details><summary>回看挑战代码</summary><pre class="terminal">${esc(challenge.draft.code)}</pre></details>
+    ${challenge.retest ? retestMarkup(challenge.retest) : ''}`;
   const { form, code } = challenge.draft;
   return `${title}<p>实现 <code>cancelWaiting(activity, name)</code>，返回更新后的活动对象。
     从候补名单中移除该成员，保留其他候补者的相对顺序、正式名单及容量。名字不在候补名单时，返回与原活动内容相同的对象。</p>
@@ -61,7 +86,7 @@ function challengeMarkup(challenge) {
     ${challenge.hasCounterexample ? `<label class="field-label">挑战代码
       <textarea class="text-field" id="club-code" rows="9" spellcheck="false">${esc(code)}</textarea></label>
       <button class="primary" data-club-action="challenge-check">运行新旧回归</button>` : ''}
-    ${challenge.result ? `<p id="club-challenge-result" role="status">${esc(challengeStatus[challenge.result])}</p>` : ''}`;
+    ${challengeResult(challenge.result,challenge.location)}`;
 }
 
 function trialMarkup(trial) {
@@ -99,7 +124,8 @@ function markup(project) {
       `<li class="${i < step ? 'done' : i === step ? 'active' : ''}" ${i===step ? 'aria-current="step"' : ''}>${esc(title)}<small>${i < step ? '已完成' : i===step ? '进行中' : '待开始'}</small></li>`).join('')}</ol>
     <section class="panel"><div class="below-body club-body">
     ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details><button data-workspace-route>继续学习路线</button>
-      ${project.challenge && !project.challenge.passedAt ? draftStatusMarkup : ''}
+      ${project.challenge && (!project.challenge.passedAt ||
+        (project.challenge.retest?.code !== undefined && !project.challenge.retest.passedAt)) ? draftStatusMarkup : ''}
       ${challengeMarkup(project.challenge)}`
     : `<h2 tabindex="-1" id="club-task-title">${esc(tasks[step])}</h2>
       ${draftStatusMarkup}
@@ -148,7 +174,20 @@ export function bindClub({ post, deviceStore, onRoute }) {
   const root = document.querySelector('#club-root');
   let project, disposed = false, busy = false, timer, cleanupEditor;
   let savedBody, pending, activeSave, conflict;
-  let transition;
+  let transition, receipt;
+
+  function paintReceipt() {
+    root.querySelector('#club-pending-receipt')?.remove();
+    if (!receipt?.current) return;
+    const panel=document.createElement('div');
+    panel.id='club-pending-receipt';
+    panel.className='callout amber';
+    panel.innerHTML='<p>有一项挑战提交尚未收到回执。</p><div class="actions"><button type="button">重试原提交</button><button type="button">忽略回执</button></div>';
+    root.querySelector('#club-error').before(panel);
+    const [retry,dismiss]=panel.querySelectorAll('button');
+    retry.onclick=()=>perform(receipt.current.action,false,receipt.current);
+    dismiss.onclick=()=>{receipt.set(null);paintReceipt();};
+  }
 
   function paint() {
     cleanupEditor?.();
@@ -157,10 +196,15 @@ export function bindClub({ post, deviceStore, onRoute }) {
     if (editor) {
       const controller = bindCodeEditor(editor);
       cleanupEditor = () => controller?.dispose();
+      const location = (project.challenge?.passedAt ? project.challenge.retest : project.challenge)?.location;
+      root.querySelector('#club-error-line')?.addEventListener('click',()=>{
+        controller?.locate(location.line,location.column);
+      });
     }
     root.querySelectorAll('[data-club-action]').forEach(button =>
       button.addEventListener('click', () => perform(button.dataset.clubAction, button.hasAttribute('data-club-preview'))));
     root.querySelector('[data-workspace-route]')?.addEventListener('click', onRoute);
+    paintReceipt();
   }
 
   function collect() {
@@ -169,7 +213,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
   }
 
   function draftKey() {
-    return 'devlabs-club-draft:' + project.directory + ':' + project.step;
+    return 'devlabs-club-draft:' + project.directory + ':' + (project.challenge?.passedAt ? 'retest' : project.step);
   }
 
   function status(message) {
@@ -227,7 +271,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
   }
 
   function restoreDraft() {
-    if (project.step === 3 && (!project.challenge || project.challenge.passedAt)) return;
+    if (project.step === 3 && (!project.challenge ||
+      (project.challenge.passedAt && (project.challenge.retest?.code===undefined || project.challenge.retest.passedAt)))) return;
     savedBody = collect();
     let raw, value;
     try {
@@ -282,7 +327,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
     const draft = pending;
     activeSave = post('/api/club-project', {
       ...draft.body, baseCode: savedBody?.code, baseForm: savedBody?.form,
-      action: project.step === 3 ? 'challenge-save' : 'save'
+      action: project.challenge?.passedAt ? 'challenge-retest-save' : project.step === 3 ? 'challenge-save' : 'save'
     });
     try {
       await activeSave;
@@ -307,13 +352,20 @@ export function bindClub({ post, deviceStore, onRoute }) {
     if (!disposed) target.textContent = error.message;
   }
 
-  async function perform(action, preview) {
+  async function perform(action, preview, retry) {
     if (busy || conflict) return;
     if (action === 'restore-regression' && project.regressionIssue !== 'missing' &&
         !confirm('将恢复第二关确认的反例，并把当前回归文件备份到练习仓库外。继续吗？')) return;
-    clearTimeout(timer);
     const body = collect(), step = project.step;
-    const isTransition = action === 'next' || action === 'deliver';
+    const tracked = ['challenge-counterexample','challenge-check','challenge-retest-check'].includes(action);
+    const isTransition = ['next','deliver'].includes(action);
+    const submitted = { action, ...body };
+    if (!retry && tracked && receipt.current &&
+        JSON.stringify(receipt.current.submitted)!==JSON.stringify(submitted)) {
+      report(new Error('请先重试上一项提交，或忽略它的回执。'));
+      return;
+    }
+    clearTimeout(timer);
     if (isTransition) {
       const payload = JSON.stringify({ action, ...body });
       if (transition?.payload !== payload) transition = { payload, id: crypto.randomUUID() };
@@ -322,17 +374,30 @@ export function bindClub({ post, deviceStore, onRoute }) {
     busy = true;
     try {
       await activeSave?.catch(() => {});
-      const updated = await post('/api/club-project', {
+      let payload = retry?.payload || {
         ...body, baseCode: savedBody?.code, baseForm: savedBody?.form, action,
         requestId: isTransition ? transition.id : undefined
-      });
+      };
+      if (tracked && !retry) {
+        if (receipt.current) payload=receipt.current.payload;
+        else {
+          payload.requestId=crypto.randomUUID();
+          receipt.set({action,submitted,payload});
+        }
+      }
+      const draft = pending;
+      const updated = await post('/api/club-project', payload);
       if (isTransition) transition = null;
-      clearBackup(pending?.raw);
+      if (tracked) receipt.set(null);
+      const keepDraft = retry && draft && JSON.stringify(draft.body)!==JSON.stringify(retry.submitted) &&
+        !updated.challenge?.retest?.passedAt;
+      if (!keepDraft) clearBackup(draft?.raw);
       pending = null;
       project = updated;
       if (disposed) return;
       paint();
       savedBody = collect();
+      if (keepDraft) restoreDraft();
       status(action === 'restore-regression' ? '已恢复回归反例，请重新运行回归检查' : '已保存到本机');
       if (action.startsWith('challenge-')) {
         const target = root.querySelector('#club-challenge-result') || root.querySelector('.club-body h3');
@@ -357,11 +422,13 @@ export function bindClub({ post, deviceStore, onRoute }) {
         }
       }
     } catch (error) {
+      if (tracked && error.status>=400 && error.status<500 && error.status!==409) receipt.set(null);
+      paintReceipt();
       report(error);
       if (pending) timer = setTimeout(() => save().catch(report), 450);
     } finally {
       busy = false;
-      if (!disposed) root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = false);
+      if (!disposed && !conflict) root.querySelectorAll('button,input,textarea').forEach(element => element.disabled = false);
     }
   }
 
@@ -389,6 +456,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
       const value = await post('/api/club-project', { action: 'open' });
       if (!disposed) {
         project = value;
+        receipt = pendingRequest('devlabs-club-receipt:'+project.directory);
         paint();
         restoreDraft();
       }

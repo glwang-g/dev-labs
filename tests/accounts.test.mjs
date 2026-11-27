@@ -76,10 +76,14 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     const third=browser();
     const c=(await third('session',{action:'register',...credentials('student-three')})).principal;
     const thirdInvite=await t1('relationships',{action:'request',email:c.email});
+    assert.deepEqual((await t1('club-pilot')).unboundLearners,[{id:c.id,name:c.name}]);
     await third('relationships',{action:'accept',id:thirdInvite.relationships.find(row=>row.student===c.id).id});
     let cohort=(await t1('club-pilot')).learners;
     assert.deepEqual(cohort.map(row=>row.id).sort(),[a.id,c.id].sort());
     assert.ok(cohort.find(row=>row.id===a.id).firstFixSeconds>=0);
+    const ready=(await t1('club-pilot')).availableLearners;
+    assert.equal(ready.find(row=>row.id===a.id).readiness,'fixed');
+    assert.equal(ready.find(row=>row.id===c.id).readiness,'fresh');
     await assert.rejects(fs.access(path.join(dir,'learners',c.id)),{code:'ENOENT'});
     await s1('club-pilot',null,403);
     const observation={second:'independent',blocker:'counterexample',help:'none',transfer:'unobserved',note:'现场观察到学员自行进入第二关。'};
@@ -89,6 +93,13 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     cohort=(await t1('club-pilot')).learners;
     assert.equal(cohort.filter(row=>row.observations[0]?.blocker==='counterexample').length,2);
     assert.equal((await s1('state')).state.clubPilot,undefined);
+    const twoLearners=(await t1('club-pilot-sessions',{action:'create',title:'双学员试教',learners:[a.id,c.id]})).session;
+    await t1('club-pilot',{...observation,sessionId:twoLearners.id},200,a.id);
+    const pairedReport=await t1('club-pilot?sessionId='+twoLearners.id);
+    assert.deepEqual(pairedReport.learners.map(row=>row.id).sort(),[a.id,c.id].sort());
+    assert.equal(pairedReport.learners.find(row=>row.id===a.id).observations.length,1);
+    assert.equal(pairedReport.learners.find(row=>row.id===c.id).observations.length,0);
+    await t1('club-pilot-sessions',{action:'close',sessionId:twoLearners.id});
 
     const labId='js-orders-debug-0-v2';
     await s1('route',{action:'select',labId});
@@ -129,7 +140,42 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     assert.equal(resumed.lab.draft.code,code);
     assert.equal(resumed.lab.draft.testArgs,counterexample.testArgs);
     assert.equal(resumed.lab.debug.regressions[0].questionId,assigned.id);
+    const draftRequest={action:'lab-draft',ackOnly:true,labId,questionId:assigned.id,
+      baseRevision:resumed.lab.draft.revision,code:'// newer code',answer:'newer answer',testArgs:'newer args',testExpected:'newer expected'};
+    const newer=await newBrowser('route',draftRequest);
+    assert.notEqual(newer.draft.revision,draftRequest.baseRevision);
+    const staleRequest={...draftRequest,code:'// older window code',answer:'older answer',testArgs:'older args',testExpected:'older expected'};
+    for(let i=0;i<2;i++){
+      const conflict=await s1('route',staleRequest,409);
+      assert.equal(conflict.draft.code,'// newer code');
+    }
+    const versions=(await newBrowser('route',{action:'resume'})).route.lab;
+    assert.equal(versions.draft.answer,'newer answer');
+    assert.equal(versions.savedDrafts.length,2);
+    assert.equal(versions.savedDrafts[0].answer,'older answer');
+    assert.equal(versions.savedDrafts[0].testArgs,'older args');
+    assert.equal(versions.savedDrafts[0].testExpected,'older expected');
+    assert.equal(versions.savedDrafts[1].answer,'newer answer');
+    assert.deepEqual((await t1('club-pilot?sessionId='+twoLearners.id)).learners.map(row=>row.id),[c.id]);
     assert.deepEqual((await t1('club-pilot')).learners.map(row=>row.id),[c.id]);
+    const classRequest={action:'create',title:'第一场',learners:[c.id],requestId:crypto.randomUUID()};
+    const firstPilot=(await t1('club-pilot-sessions',classRequest)).session;
+    assert.equal((await t1('club-pilot-sessions',classRequest)).session.id,firstPilot.id);
+    await t1('club-pilot-sessions',{action:'create',title:'第二场',learners:[c.id]},400);
+    assert.equal((await t1('club-pilot')).availableLearners[0].activeSession,'第一场');
+    const pilotReport=id=>t1('club-pilot?sessionId='+id);
+    assert.equal((await pilotReport(firstPilot.id)).learners[0].observations.length,0,'legacy records must not enter a session');
+    const inSession={...observation,sessionId:firstPilot.id,requestId:crypto.randomUUID()};
+    const recorded=await t1('club-pilot',inSession,200,c.id);
+    assert.equal((await t1('club-pilot',inSession,200,c.id)).observation.id,recorded.observation.id);
+    assert.equal((await pilotReport(firstPilot.id)).learners[0].observations.length,1);
+    await t2('club-pilot?sessionId='+firstPilot.id,null,400);
+    await t1('club-pilot-sessions',{action:'close',sessionId:firstPilot.id});
+    await t1('club-pilot',{...inSession,requestId:crypto.randomUUID()},400,c.id);
+    assert.equal((await t1('club-pilot',inSession,200,c.id)).observation.id,recorded.observation.id);
+    assert.ok((await pilotReport(firstPilot.id)).selected.endedAt);
+    const otherPilot=(await t1('club-pilot-sessions',{action:'create',title:'第二场',learners:[c.id]})).session;
+    assert.equal((await pilotReport(otherPilot.id)).learners[0].observations.length,0);
     assert.match((await guest('club-project',{action:'open'})).code,/anonymous draft/);
     assert.equal((await s1('club-project',{action:'open'})).code,fixed);
     assert.match((await s2('club-project',{action:'open'})).code,/student two draft/);

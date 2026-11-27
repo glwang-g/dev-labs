@@ -41,7 +41,9 @@ let projectDraftKey, flushQueue = Promise.resolve();
 const draftMemory = {};
 async function request(url, body) {
   const response = await apiFetch(url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const result = await response.json(); if (!response.ok) throw new Error(result.error || '操作失败'); return result;
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || '操作失败'), {status:response.status});
+  return result;
 }
 function post(url, body) { const op = queue.catch(() => {}).then(() => request(url, body)); queue = op; return op; }
 function toast(text) { const el = $('#toast'); el.textContent = text; el.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.display = 'none', 4500); }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {handleClubChallenge} from '../lib/club-challenge.mjs';
+import {clubPilotSummary} from '../lib/club-pilot.mjs';
 
 test('club project carries a visible fix and a student regression into a real Git delivery', async () => {
   const outer = await fs.mkdtemp(path.join(os.tmpdir(), 'devlabs-club-'));
@@ -40,6 +42,17 @@ test('club project carries a visible fix and a student regression into a real Gi
     return value;
   };
   try {
+    const base = new URL(endpoint).origin;
+    async function pilotPost(name, body) {
+      const response = await fetch(base+'/api/'+name,{
+        method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)
+      });
+      const data = await response.json();
+      assert.equal(response.status,200,data.error);
+      return data;
+    }
+    const {session} = await pilotPost('club-pilot-sessions',{action:'create',title:'本机试教',learners:['local']});
+    await pilotPost('club-pilot',{sessionId:session.id,blocker:'boundary',second:'unobserved',help:'none',transfer:'unobserved',note:'首次运行'});
     const initial = await api('open');
     await api('challenge-start',{},400);
     const cwd = initial.directory;
@@ -198,20 +211,106 @@ test('club project carries a visible fix and a student regression into a real Gi
     ];
     for (const code of wrongPrograms) assert.equal((await api('challenge-check',{code})).challenge.result,'variant-failed');
     assert.equal((await api('challenge-check',{code:candidate+'\nsignUp=()=>null;'})).challenge.result,'regression-failed');
+    const syntax=(await api('challenge-check',{code:'function cancelWaiting(activity) {\n  const = 1;\n}'})).challenge;
+    assert.equal(syntax.result,'syntax-error');
+    assert.equal(syntax.location.line,2);
+    const runtime=(await api('challenge-check',{code:'function cancelWaiting(activity) {\n  return missingValue;\n}'})).challenge;
+    assert.equal(runtime.result,'code-error');
+    assert.equal(runtime.location.line,2);
+    assert.ok(runtime.location.column>0);
+    assert.equal(runtime.checks,undefined);
+    assert.equal((await api('challenge-check',{code:'function cancelWaiting(){while(true){}}'})).challenge.result,'timeout');
     await api('challenge-save',{code:candidate});
     await initialize();
     assert.equal((await api('open')).challenge.draft.code,candidate);
-    const qualified=await api('challenge-check');
+    const checkRequest={requestId:crypto.randomUUID(),code:candidate};
+    const qualified=await api('challenge-check',checkRequest);
     assert.ok(qualified.challenge.passedAt);
+    assert.equal(qualified.challenge.retest.available,false);
+    assert.equal(qualified.challenge.retest.brief,undefined);
+    await api('challenge-retest-start',{},400);
     assert.equal(qualified.commit,delivered.commit);
     assert.equal(await git(cwd,'status','--porcelain'),'A  notes.txt\n');
     const pilot=await fetch(endpoint.replace('club-project','club-pilot')).then(res=>res.json());
-    assert.deepEqual(pilot.learners[0].challenge,{state:'passed',checks:4});
+    assert.deepEqual(pilot.learners[0].challenge,{state:'passed',checks:7,lastResult:'passed'});
+    assert.equal((await api('challenge-check',checkRequest)).challenge.passedAt,qualified.challenge.passedAt);
+    await api('challenge-check',{...checkRequest,code:'changed'},400);
+    const statePath=path.join(directory,'state.json');
+    const state=JSON.parse(await fs.readFile(statePath,'utf8'));
+    state.clubProject.challenge.passedAt=new Date(Date.now()-8*86400000).toISOString();
+    await fs.writeFile(statePath,JSON.stringify(state));
+    await initialize();
+    const retest=(await api('challenge-retest-start')).challenge.retest;
+    assert.equal(retest.available,true);
+    assert.ok(retest.brief.includes('promoteEligible'));
+    assert.equal(retest.checks,0);
+    assert.equal((await api('challenge-retest-check',{code:retest.code})).challenge.retest.result,'variant-failed');
+    const correctRetest=`function promoteEligible(activity, eligibleNames) {
+      const confirmed=[...activity.confirmed], waiting=[];
+      for (const name of activity.waiting) {
+        if (confirmed.length<activity.capacity && eligibleNames.includes(name)) confirmed.push(name);
+        else waiting.push(name);
+      }
+      return {...activity,confirmed,waiting};
+    }`;
+    for (const code of [correctRetest.replace('confirmed.length<activity.capacity','confirmed.length===activity.confirmed.length'),
+      correctRetest.replace('for (const name of activity.waiting)', 'for (const name of [...activity.waiting].sort((a,b)=>eligibleNames.indexOf(a)-eligibleNames.indexOf(b)))')]) {
+      assert.equal((await api('challenge-retest-check',{code})).challenge.retest.result,'variant-failed');
+    }
+    await api('challenge-retest-save',{code:correctRetest});
+    await initialize();
+    assert.equal((await api('open')).challenge.retest.code,correctRetest);
+    const retestRequest={code:correctRetest,requestId:crypto.randomUUID()};
+    const passed=(await api('challenge-retest-check',retestRequest)).challenge;
+    assert.ok(passed.retest.passedAt);
+    assert.equal(passed.retest.checks,4);
+    assert.equal(passed.passedAt,state.clubProject.challenge.passedAt);
+    assert.equal((await api('challenge-retest-check',retestRequest)).challenge.retest.checks,4);
+    assert.equal(await git(cwd,'status','--porcelain'),'A  notes.txt\n');
     const exported=await fetch(endpoint.replace('club-project','export')).then(res=>res.json());
-    assert.equal(exported.clubChallengeAttempts.length,6);
+    assert.equal(exported.clubPilot.observations.length,0);
+    assert.equal(exported.clubPilotSessions[0].report.observations[0].note,'首次运行');
+    assert.equal(exported.clubPilotSessions[0].report.hints,2);
+    assert.equal(exported.clubChallengeAttempts.length,9);
+    assert.deepEqual(exported.clubRetestAttempts.map(entry=>entry.status),['variant-failed','variant-failed','variant-failed','passed']);
+    assert.deepEqual(exported.clubPilotSessions[0].report.retest,{state:'passed',checks:4});
+    const kinds=exported.clubPilotSessions[0].report.timeline.map(entry=>entry.kind);
+    assert.ok(kinds.indexOf('first-run')>kinds.indexOf('hint'));
+    assert.ok(kinds.includes('observation') && kinds.includes('retest-passed'));
     assert.deepEqual(exported.clubChallengeAttempts[1].baselineActual.waiting,['乙','丙','丁']);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await fs.rm(outer, { recursive: true, force: true });
   }
+});
+
+test('challenge runner interruption is recorded separately and remains retryable', async () => {
+  const form={confirmed:'甲',waiting:'乙',cancelName:'乙',expectedConfirmed:'甲',expectedWaiting:''};
+  const progress={step:3,challenge:{draft:{form,code:'candidate'},counterexample:{},attempts:[],source:'delivered'}};
+  const context={
+    run:async()=>({passed:false,checks:[],error:'执行器未返回结果'}),
+    regressions:async()=>assert.fail('a candidate with no results cannot run the original regressions')
+  };
+  await handleClubChallenge(progress,{action:'challenge-check'},context);
+  assert.equal(progress.challenge.attempts[0].status,'execution-unavailable');
+  assert.equal(progress.challenge.passedAt,undefined);
+  assert.equal(progress.challenge.attempts[0].regressionsPassed,null);
+});
+
+test('pilot metrics and observations respect the selected session and its time window', () => {
+  const startedAt='2026-11-27T05:00:00Z';
+  const inSession='2026-11-27T05:01:00Z';
+  const state={
+    clubProject:{startedAt:'2026-11-27T04:00:00Z',signupPassedAt:inSession,secondStartedAt:inSession,
+      challenge:{startedAt,passedAt:'2026-11-27T06:00:00Z',attempts:[
+        {action:'challenge-check',at:inSession,status:'timeout'},
+        {action:'challenge-check',at:'2026-11-27T06:00:00Z',status:'passed'}
+      ]}},
+    clubPilot:[{id:'legacy'},{id:'in',sessionId:'first'},{id:'later',sessionId:'second'}]
+  };
+  const report=clubPilotSummary(state,{id:'first',startedAt,endedAt:'2026-11-27T05:10:00Z'});
+  assert.equal(report.firstFixSeconds,null);
+  assert.equal(report.secondEnteredAt,inSession);
+  assert.deepEqual(report.challenge,{state:'started',checks:1,lastResult:'timeout'});
+  assert.deepEqual(report.observations.map(entry=>entry.id),['in']);
 });

@@ -57,6 +57,7 @@ function render(session, principal, teacher, relationships) {
     : `<section class="panel below-body"><p>${esc(principal.name)} · ${teacher?'教师':'学生'}</p>
       ${teacher?'':'<a href="/">进入学生工作台</a>'} <button data-session="logout">退出登录</button></section>
       <section class="panel below-body"><h2>${teacher?'已绑定的学生':'我的老师'}</h2>
+      ${teacher && active.length ? `<a class="button-link" href="/?learner=${encodeURIComponent(active[0].student)}&view=club-pilot">打开社团试教复盘</a>` : ''}
       ${active.length ? active.map(relation=>`<p>${esc(teacher?relation.studentName:relation.teacherName)}
       ${teacher?` <a href="/?learner=${encodeURIComponent(relation.student)}">进入学生记录</a>`:''}
       <button data-relation="end" data-id="${esc(relation.id)}">解除绑定</button></p>`).join('') : '<p>暂无绑定。</p>'}

@@ -1,5 +1,6 @@
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
+import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
 import {teachingMarkup,bindTeaching,studentFeedbackMarkup} from './teaching.js';
 import {workspaces, workspaceFor, workspacePage, teacherOverview} from './workspaces.js';
 import {routeMarkup,bindRoute} from './route.js';
@@ -31,7 +32,7 @@ let viewController, navigating = false, pendingTeacherAssignment=null;
 let teacherUnit=readPreference('devlabs-teacher-unit')||'values';
 const workspaceDrafts = new Map();
 let clubFeedbackDraft = { note: '', requestId: null };
-let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
+let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspace === 'teacher' && new URLSearchParams(location.search).get('view') === 'club-pilot' ? 'club-pilot' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
 const editableProjectFiles = ['store.cjs', 'app.cjs', 'README.md'];
@@ -110,7 +111,7 @@ async function refresh() {
   if (dirtyFiles.size !== before) backupProjectDrafts();
 }
 function layout(content) {
-  const config = workspaces[workspace], pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching'].includes(x.id)):config.pages, page = config.pages.find(p=>p.id===view);
+  const config = workspaces[workspace], pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching','club-pilot'].includes(x.id)):config.pages, page = config.pages.find(p=>p.id===view);
   return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机单学员 · JavaScript 路线<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
 }
 function rememberWorkspaceDraft() {
@@ -335,7 +336,7 @@ function review() {
 function render() {
   viewController?.dispose();viewController=null;
   view=workspacePage(workspace,view);
-  $('#app').innerHTML = layout(view === 'club' ? '<div id="club-root"></div>' : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
+  $('#app').innerHTML = layout(view === 'club' ? '<div id="club-root"></div>' : view === 'club-pilot' ? clubPilotMarkup() : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
   bind();
   restoreWorkspaceDraft();
   if (running) document.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -403,6 +404,7 @@ function bind() {
     };
   }
   if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route')});return;}
+  if(view==='club-pilot'){viewController=bindClubPilot();return;}
   if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;savePreference('devlabs-teacher-unit',id);}});return;}
   if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}
   if(view==='unit'){bindUnit();return;}

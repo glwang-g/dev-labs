@@ -14,7 +14,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
  const host=document.querySelector('#route-root');
  const attached=()=>!disposed&&host?.isConnected;
  const projectStatus = () => host.querySelector('#route-project-status');
- const canLeaveProjectDraft = () => current?.question?.kind === 'project' && !current.question.assignmentId &&
+ const canLeaveProjectDraft = () => current?.question?.kind === 'project' &&
   !(current.exam && !current.exam.finished && !current.exam.paused);
  let projectConflict;
  const draftKey = question => (accountSession.enabled ? accountSession.principal.id + ':' : '') + 'devlabs-route-draft:' + question.id;
@@ -50,7 +50,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
  }
  async function persistDraft() {
   const question = current?.question;
-  if (!question || question.assignmentId || current.exam && !current.exam.finished && !current.exam.paused) return;
+  if (!question || current.exam && !current.exam.finished && !current.exam.paused) return;
   const file = question.kind === 'project' ? filename : null;
   const body = {
    action:'lab-draft',

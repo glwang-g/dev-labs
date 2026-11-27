@@ -1,6 +1,8 @@
 import {createAccounts} from './lib/accounts.mjs';
 import {randomUUID} from 'node:crypto';
 import {createClubProject} from './lib/club-project.mjs';
+import {challengeView} from './lib/club-challenge.mjs';
+import {clubPilotSummary,recordClubPilot} from './lib/club-pilot.mjs';
 import {upgradeDebug} from './lib/debug-upgrade.mjs';
 import {upgradeAggregate} from './lib/aggregate-upgrade.mjs';
 import {archiveAssessment,publicTeaching,teachingReport,handleTeaching} from './lib/teaching-service.mjs';
@@ -69,7 +71,11 @@ const projectFiles = [...editable, 'package.json', 'start.cjs', 'checks.cjs'];
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 let state, busy = false;
-function outwardState(){const {teachingReceipts,...visible}=state;return {...visible,teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};}
+function outwardState(){
+  const {teachingReceipts,clubPilot,clubProject,...visible}=state;
+  const project = clubProject && {...clubProject, challenge:challengeView(clubProject.challenge)};
+  return {...visible,clubProject:project,teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};
+}
 function record(action, payload = {}) { state.learningEvents ||= []; state.learningEvents.push({ sequence: state.learningEvents.length + 1, at: now(), actor: 'learner', action, ...payload }); }
 async function persist() {
   await fs.writeFile(path.join(DATA, 'state.json.tmp'), JSON.stringify(state, null, 2));
@@ -159,6 +165,9 @@ const handleClubProject = createClubProject({ directory: path.join(DATA, 'club-s
 
 async function handle(req, res, url, principal) {
     try {
+      if (req.method === 'GET' && url.pathname === '/api/club-pilot') {
+        return json(res, 200, { learners: [{ id: 'local', name: '本机学员', ...clubPilotSummary(state) }] });
+      }
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});
@@ -180,12 +189,17 @@ async function handle(req, res, url, principal) {
         if (!editable.includes(file)) throw new Error('只能恢复可编辑的练习文件');
         return json(res, 200, { content: await fs.readFile(path.join(ROOT, 'templates/order-service', file), 'utf8') });
       }
-      if (req.method === 'GET' && url.pathname === '/api/export') { res.setHeader('content-disposition', 'attachment; filename="devlabs-evidence.json"'); return json(res, 200, { exportedAt: now(), scope: '本机单学员练习记录，非认证成绩', curriculum: '0.1.0', state:outwardState(), routeEvidence:teachingReport(state,null,publicRoute(state.route)), project: await files() }); }
+      if (req.method === 'GET' && url.pathname === '/api/export') { res.setHeader('content-disposition', 'attachment; filename="devlabs-evidence.json"'); return json(res, 200, { exportedAt: now(), scope: '本机单学员练习记录，非认证成绩', curriculum: '0.1.0', state:outwardState(), routeEvidence:teachingReport(state,null,publicRoute(state.route)), clubChallengeAttempts:state.clubProject?.challenge?.attempts || [], clubPilot:principal ? undefined : clubPilotSummary(state), project: await files() }); }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (busy) return json(res, 409, { error: '上一项操作仍在运行，请稍后重试。' });
         busy = true;
         try {
           const body = await bodyOf(req);
+          if (url.pathname === '/api/club-pilot') {
+            const observation = recordClubPilot(state, body);
+            await persist();
+            return json(res, 200, { observation, ...clubPilotSummary(state) });
+          }
           if (url.pathname === '/api/club-feedback') {
             if (!state.clubProject) throw new Error('学员尚未开始社团项目。');
             const note=String(body.note || '').trim().slice(0,1500);
@@ -402,14 +416,14 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);
     } catch (e) { json(res, 400, { error: e.message?.slice(0, 2500) || '操作失败' }); }
 
 }
-return {initialize, handle};
+return {initialize, handle, clubPilot: () => clubPilotSummary(state)};
 }
 
 const legacy = createWorkspace(BASE);
@@ -469,6 +483,18 @@ export function createServer({ accountMode = false } = {}) {
 
       if (!principal) return json(res,401,{error:'请先登录或进入匿名体验。'});
       if (req.headers['x-devlabs-account']!==principal.id) return json(res,409,{error:'会话已改变，请刷新页面。'});
+      if (url.pathname === '/api/club-pilot' && req.method === 'GET') {
+        if (principal.role !== 'teacher') return json(res,403,{error:'试教复盘仅向教师开放。'});
+        const active = accounts.list(principal).relationships.filter(relation => relation.status === 'active');
+        const learners = await Promise.all(active.map(async relation => {
+          const existing = workspaces.get(relation.student);
+          if (existing) return { id:relation.student, name:relation.studentName, ...(await existing).clubPilot() };
+          const snapshot = await fs.readFile(path.join(BASE,'learners',relation.student,'state.json'),'utf8')
+            .catch(error => { if (error.code !== 'ENOENT') throw error; });
+          return { id:relation.student, name:relation.studentName, ...clubPilotSummary(snapshot && JSON.parse(snapshot)) };
+        }));
+        return json(res,200,{learners:learners.filter(learner=>accounts.active(learner.id,principal.id))});
+      }
 
       if (url.pathname==='/api/relationships' && req.method==='POST') {
         accounts.changeRelation(principal,await bodyOf(req));
@@ -479,13 +505,13 @@ export function createServer({ accountMode = false } = {}) {
       if (principal.role==='teacher') {
         const learnerId=req.headers['x-devlabs-learner'];
         const teacherAccess=req.method==='GET' && ['/api/state','/api/teaching'].includes(url.pathname)
-          || req.method==='POST' && ['/api/teaching','/api/club-feedback'].includes(url.pathname);
+          || req.method==='POST' && ['/api/teaching','/api/club-feedback','/api/club-pilot'].includes(url.pathname);
         if (!teacherAccess || typeof learnerId!=='string' || !accounts.active(learnerId,principal.id)) {
           return json(res,403,{error:'只能查看和指导与你已绑定的学生。'});
         }
         owner={id:learnerId,role:'student'};
       } else if (url.pathname==='/api/club-feedback' ||
-        req.method==='POST' && ['/api/teaching','/api/review','/api/pilot'].includes(url.pathname)) {
+        req.method==='POST' && ['/api/teaching','/api/review','/api/pilot','/api/club-pilot'].includes(url.pathname)) {
         return json(res,403,{error:'此操作需要教师身份。'});
       }
       const workspace=await workspaceFor(owner);

@@ -14,6 +14,7 @@ export const workspaces = {
   teacher: {title:'教师工作台', home:'overview', pages:[
     {id:'overview', label:'◈ 学习概览', title:'学习概览'},
     {id:'teaching', label:'◇ 学习详情', title:'学习详情与补练'},
+    {id:'club-pilot', label:'◉ 社团试教复盘', title:'社团试教复盘'},
     {id:'evidence', label:'▤ 学习记录', title:'学习记录'},
     {id:'pilot', label:'◉ 试教记录', title:'试教记录'},
     {id:'review', label:'◎ 人工复核', title:'人工复核'}

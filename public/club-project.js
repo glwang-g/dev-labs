@@ -32,6 +32,38 @@ function resultMarkup(result) {
       ${!check.passed ? `<details><summary>查看预期和实际</summary><pre>${esc(JSON.stringify({输入:check.input,预期:check.expected,实际:check.actual,错误:check.error},null,2))}</pre></details>` : ''}</li>`).join('')}</ul></div>`;
 }
 
+const challengeStatus = {
+  'invalid-input': '名单需要使用不重复的人名，且取消者必须在候补名单中。',
+  'wrong-expectation': '这个预期结果与需求不一致。',
+  'baseline-unverified': '这次未能验证反例，请重新提交。',
+  accepted: '反例已确认。现在可以修改代码。',
+  'variant-failed': '新规则或自建反例尚未通过。可以修改后重新提交。',
+  'regression-failed': '新规则通过，原有报名与取消回归未全部通过。'
+};
+
+function challengeMarkup(challenge) {
+  const title = '<h3>独立挑战：候补者主动取消</h3>';
+  if (!challenge) return `${title}<p>先写反例，再修改规则并运行新旧回归。</p><button data-club-action="challenge-start">开始独立挑战</button>`;
+  if (challenge.passedAt) return `${title}<p class="passed">学员反例、新规则和原项目回归均通过。</p>
+    <details><summary>回看挑战代码</summary><pre class="terminal">${esc(challenge.draft.code)}</pre></details>`;
+  const { form, code } = challenge.draft;
+  return `${title}<p>实现 <code>cancelWaiting(activity, name)</code>，返回更新后的活动对象。
+    从候补名单中移除该成员，保留其他候补者的相对顺序、正式名单及容量。名字不在候补名单时，返回与原活动内容相同的对象。</p>
+    <fieldset class="club-fields"><legend>先写出旧实现会失败的反例</legend>
+      <p class="muted">反例活动的容量为 3。姓名用逗号隔开，空名单留空。</p>
+      ${field('confirmed','取消前正式名单',form)}
+      ${field('waiting','取消前候补名单',form)}
+      ${field('cancelName','谁取消候补',form)}
+      ${field('expectedConfirmed','预期正式名单',form)}
+      ${field('expectedWaiting','预期候补名单',form)}
+      <button data-club-action="challenge-counterexample">确认反例</button>
+    </fieldset>
+    ${challenge.hasCounterexample ? `<label class="field-label">挑战代码
+      <textarea class="text-field" id="club-code" rows="9" spellcheck="false">${esc(code)}</textarea></label>
+      <button class="primary" data-club-action="challenge-check">运行新旧回归</button>` : ''}
+    ${challenge.result ? `<p id="club-challenge-result" role="status">${esc(challengeStatus[challenge.result])}</p>` : ''}`;
+}
+
 function trialMarkup(trial) {
   if (!trial) return '';
   if (trial.inputError) return `<div id="club-trial-result" class="callout amber">${esc(trial.inputError)}</div>`;
@@ -66,14 +98,11 @@ function markup(project) {
     <ol class="club-steps" aria-label="项目进度">${tasks.map((title,i) =>
       `<li class="${i < step ? 'done' : i === step ? 'active' : ''}" ${i===step ? 'aria-current="step"' : ''}>${esc(title)}<small>${i < step ? '已完成' : i===step ? '进行中' : '待开始'}</small></li>`).join('')}</ol>
     <section class="panel"><div class="below-body club-body">
-    ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details><button class="primary" data-workspace-route>继续学习路线</button>`
+    ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details><button data-workspace-route>继续学习路线</button>
+      ${project.challenge && !project.challenge.passedAt ? draftStatusMarkup : ''}
+      ${challengeMarkup(project.challenge)}`
     : `<h2 tabindex="-1" id="club-task-title">${esc(tasks[step])}</h2>
-      <p id="club-save-status" class="muted" role="status">草稿会自动保存</p>
-      <div id="club-draft-conflict" class="callout amber" hidden>
-        <p>以下内容在两处都有改动。选择其中一份，其他字段的改动会一起保留。</p>
-        <div id="club-conflict-comparison"></div>
-        <div class="actions"><button type="button" id="club-restore-draft">冲突处用浏览器版本</button><button type="button" id="club-keep-saved">冲突处用本机版本</button></div>
-      </div>
+      ${draftStatusMarkup}
       ${step === 0 ? `<p>活动上限 2 人，已有阿青报名。小林应该能报上最后一个名额。</p>
         ${activityMarkup(project.preview)}<p id="club-preview-status" class="muted">${result ? '这是上次检查时“小林报名”的实际输出。' : '这是小林报名之前的名单。'}</p>
         ${firstPreview ? '<button data-club-action="signup" data-club-preview class="primary">试一次：小林报名</button>' : ''}`
@@ -107,6 +136,13 @@ function markup(project) {
     ${project.feedback?.length ? `<section class="callout"><h3>老师的反馈</h3>${project.feedback.slice().reverse().map(item=>`<p><strong>${esc(item.teacher)}</strong> · ${esc(item.note)}</p>`).join('')}</section>` : ''}
     <p id="club-error" role="alert"></p></div></section>`;
 }
+
+const draftStatusMarkup = `<p id="club-save-status" class="muted" role="status">草稿会自动保存</p>
+  <div id="club-draft-conflict" class="callout amber" hidden>
+    <p>以下内容在两处都有改动。选择其中一份，其他字段的改动会一起保留。</p>
+    <div id="club-conflict-comparison"></div>
+    <div class="actions"><button type="button" id="club-restore-draft">冲突处用浏览器版本</button><button type="button" id="club-keep-saved">冲突处用本机版本</button></div>
+  </div>`;
 
 export function bindClub({ post, deviceStore, onRoute }) {
   const root = document.querySelector('#club-root');
@@ -191,7 +227,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
   }
 
   function restoreDraft() {
-    if (project.step >= 3) return;
+    if (project.step === 3 && (!project.challenge || project.challenge.passedAt)) return;
     savedBody = collect();
     let raw, value;
     try {
@@ -245,7 +281,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
     if (!pending || busy || disposed) return;
     const draft = pending;
     activeSave = post('/api/club-project', {
-      ...draft.body, baseCode: savedBody?.code, baseForm: savedBody?.form, action: 'save'
+      ...draft.body, baseCode: savedBody?.code, baseForm: savedBody?.form,
+      action: project.step === 3 ? 'challenge-save' : 'save'
     });
     try {
       await activeSave;
@@ -297,6 +334,12 @@ export function bindClub({ post, deviceStore, onRoute }) {
       paint();
       savedBody = collect();
       status(action === 'restore-regression' ? '已恢复回归反例，请重新运行回归检查' : '已保存到本机');
+      if (action.startsWith('challenge-')) {
+        const target = root.querySelector('#club-challenge-result') || root.querySelector('.club-body h3');
+        target.tabIndex = -1;
+        target.focus();
+        return;
+      }
       if (project.step !== step) {
         const heading = root.querySelector('#club-task-title') || root.querySelector('h2');
         heading.tabIndex = -1;
@@ -331,6 +374,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
       root.querySelector('#club-check-result')?.remove();
     }
     root.querySelector('#club-trial-result')?.remove();
+    root.querySelector('#club-challenge-result')?.remove();
     clearTimeout(timer);
     timer = setTimeout(() => save().catch(report), 450);
   }

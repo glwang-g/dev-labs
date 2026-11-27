@@ -93,6 +93,8 @@
 .club-body p, .club-body h2 { margin:0; }
 .club-body fieldset { margin:0; min-width:0; border:1px solid #d9e2d5; border-radius:8px; }
 .club-fields { display:grid; gap:.65rem; max-width:40rem; }
+#club-pilot-root { display:grid; gap:1rem; }
+#club-pilot-status:empty { display:none; }
 .club-draft-sides { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; margin:.45rem 0; }
 .club-draft-sides pre { max-height:16rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width:600px) { .club-draft-sides { grid-template-columns:1fr; } }

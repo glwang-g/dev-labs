@@ -41,6 +41,7 @@ test('club project carries a visible fix and a student regression into a real Gi
   };
   try {
     const initial = await api('open');
+    await api('challenge-start',{},400);
     const cwd = initial.directory;
     assert.equal((await git(cwd, 'rev-parse', '--show-toplevel')).trim(), cwd);
     assert.equal(initial.code, oldDraft);
@@ -180,6 +181,35 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal(await git(outer, 'diff', '--cached'), outerStaged);
     assert.equal((await command(process.execPath, ['check.cjs'], { cwd })).code, 0);
     assert.equal(await fs.readFile(orderPath, 'utf8'), orderSource);
+    const started = await api('challenge-start');
+    assert.equal(started.commit,delivered.commit);
+    assert.equal(started.challenge.source,undefined);
+    await api('challenge-check',{},400);
+    const variantForm = {confirmed:'甲',waiting:'乙，丙，丁',cancelName:'丙',expectedConfirmed:'甲',expectedWaiting:'乙，丁'};
+    const mistaken = await api('challenge-counterexample',{form:{...variantForm,expectedWaiting:'丙，丁'}});
+    assert.equal(mistaken.challenge.result,'wrong-expectation');
+    assert.equal(mistaken.challenge.hasCounterexample,false);
+    const prepared = await api('challenge-counterexample',{form:variantForm});
+    assert.equal(prepared.challenge.hasCounterexample,true);
+    const candidate = 'function cancelWaiting(activity, name) { return { ...activity, waiting: activity.waiting.filter(person => person !== name) }; }';
+    const wrongPrograms = [
+      candidate.replace('waiting: activity.waiting.filter', 'confirmed: [], waiting: activity.waiting.filter'),
+      candidate.replace('person !== name)', 'person !== name).reverse()')
+    ];
+    for (const code of wrongPrograms) assert.equal((await api('challenge-check',{code})).challenge.result,'variant-failed');
+    assert.equal((await api('challenge-check',{code:candidate+'\nsignUp=()=>null;'})).challenge.result,'regression-failed');
+    await api('challenge-save',{code:candidate});
+    await initialize();
+    assert.equal((await api('open')).challenge.draft.code,candidate);
+    const qualified=await api('challenge-check');
+    assert.ok(qualified.challenge.passedAt);
+    assert.equal(qualified.commit,delivered.commit);
+    assert.equal(await git(cwd,'status','--porcelain'),'A  notes.txt\n');
+    const pilot=await fetch(endpoint.replace('club-project','club-pilot')).then(res=>res.json());
+    assert.deepEqual(pilot.learners[0].challenge,{state:'passed',checks:4});
+    const exported=await fetch(endpoint.replace('club-project','export')).then(res=>res.json());
+    assert.equal(exported.clubChallengeAttempts.length,6);
+    assert.deepEqual(exported.clubChallengeAttempts[1].baselineActual.waiting,['乙','丙','丁']);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await fs.rm(outer, { recursive: true, force: true });

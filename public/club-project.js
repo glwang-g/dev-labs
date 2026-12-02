@@ -1,5 +1,8 @@
 import { bindCodeEditor } from './code-editor.js';
 import { pendingRequest } from './pending-request.js';
+import {bindLineReview} from './line-review.js';
+import {bindGuidedPractice,guidedPracticeMarkup} from './guided-practice.js';
+import {session} from './account-api.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -52,17 +55,26 @@ function challengeResult(result, location) {
     ${location ? `<button type="button" id="club-error-line">定位到第 ${location.line} 行${location.approximate?'附近':''}</button>` : ''}</div>`;
 }
 
-function retestMarkup(retest) {
-  const title = `<h3>${esc(retest.title)}</h3>`;
-  if (retest.passedAt) return `${title}<p class="passed">复测通过 · ${retest.checks} 次验收</p>
+function retestMarkup(retest,{followup=false,readOnly=false}={}) {
+  const action=followup?'challenge-retest-followup':'challenge-retest';
+  const title = `<h3 id="${followup?'club-followup':'club-retest'}">${esc(retest.title)}</h3>`;
+  if (readOnly || retest.passedAt) return `${title}<p class="${retest.passedAt?'passed':'muted'}">${retest.passedAt?'复测通过':'原复测记录'} · ${retest.checks} 次验收</p>
     <details><summary>回看复测代码</summary><pre class="terminal">${esc(retest.code)}</pre></details>`;
-  if (retest.code === undefined) return title + (retest.available
-    ? '<button data-club-action="challenge-retest-start">开始延迟复测</button>'
+  if (retest.code === undefined) return title + (retest.available || followup
+    ? `<button data-club-action="${action}-start">${followup?'开始补练后复查':'开始延迟复测'}</button>`
     : `<p>开放时间 ${esc(new Date(retest.dueAt).toLocaleString('zh-CN'))}</p>`);
   return `${title}<p>${esc(retest.brief)}</p>
     <label class="field-label">复测代码<textarea class="text-field" id="club-code" rows="9" spellcheck="false">${esc(retest.code)}</textarea></label>
-    <button class="primary" data-club-action="challenge-retest-check">验收复测</button>
+    <button class="primary" data-club-action="${action}-check">验收${followup?'复查':'复测'}</button>
     ${challengeResult(retest.result,retest.location)}`;
+}
+
+function editingFollowup(challenge) {
+  return challenge?.retest?.followup?.code!==undefined && !challenge.retest.followup.passedAt;
+}
+
+function editingRetest(challenge) {
+  return challenge?.retest?.code!==undefined && !challenge.retest.passedAt;
 }
 
 function challengeMarkup(challenge) {
@@ -70,7 +82,8 @@ function challengeMarkup(challenge) {
   if (!challenge) return `${title}<p>先写反例，再修改规则并运行新旧回归。</p><button data-club-action="challenge-start">开始独立挑战</button>`;
   if (challenge.passedAt) return `${title}<p class="passed">学员反例、新规则和原项目回归均通过。</p>
     <details><summary>回看挑战代码</summary><pre class="terminal">${esc(challenge.draft.code)}</pre></details>
-    ${challenge.retest ? retestMarkup(challenge.retest) : ''}`;
+    ${challenge.retest ? retestMarkup(challenge.retest,{readOnly:editingFollowup(challenge)}) : ''}
+    ${challenge.retest?.followup ? retestMarkup(challenge.retest.followup,{followup:true}) : ''}`;
   const { form, code } = challenge.draft;
   return `${title}<p>实现 <code>cancelWaiting(activity, name)</code>，返回更新后的活动对象。
     从候补名单中移除该成员，保留其他候补者的相对顺序、正式名单及容量。名字不在候补名单时，返回与原活动内容相同的对象。</p>
@@ -123,10 +136,11 @@ function markup(project) {
     <ol class="club-steps" aria-label="项目进度">${tasks.map((title,i) =>
       `<li class="${i < step ? 'done' : i === step ? 'active' : ''}" ${i===step ? 'aria-current="step"' : ''}>${esc(title)}<small>${i < step ? '已完成' : i===step ? '进行中' : '待开始'}</small></li>`).join('')}</ol>
     <section class="panel"><div class="below-body club-body">
-    ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details><button data-workspace-route>继续学习路线</button>
-      ${project.challenge && (!project.challenge.passedAt ||
-        (project.challenge.retest?.code !== undefined && !project.challenge.retest.passedAt)) ? draftStatusMarkup : ''}
-      ${challengeMarkup(project.challenge)}`
+    ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details>${session.trial ? "" : '<button data-workspace-route>继续学习路线</button>'}
+      ${project.challenge && (!project.challenge.passedAt || editingRetest(project.challenge) ||
+        editingFollowup(project.challenge)) ? draftStatusMarkup : ''}
+      ${challengeMarkup(project.challenge)}
+      <details><summary>交付审阅与修订</summary><div data-line-review></div></details>`
     : `<h2 tabindex="-1" id="club-task-title">${esc(tasks[step])}</h2>
       ${draftStatusMarkup}
       ${step === 0 ? `<p>活动上限 2 人，已有阿青报名。小林应该能报上最后一个名额。</p>
@@ -157,6 +171,11 @@ function markup(project) {
       ${step<2 ? `<div class="editor-toolbar"><strong>signup.cjs</strong></div>
         <div><textarea class="text-field" rows="14" id="club-code" aria-label="编辑报名规则" spellcheck="false">${esc(code)}</textarea></div>
         ${hintMarkup(step, project.hints?.[step] || 0)}
+        ${step===0?guidedPracticeMarkup('signup-capacity','读懂报名结果'):
+          guidedPracticeMarkup('cancel-counterexample','写出能发现错误的反例')}
+        ${project.canExplainCheck?`<div class="actions"><button data-club-action="help-read">帮我读结果</button>
+          ${(project.hints?.[step]||0)<2?'<button data-club-action="hint">给我一个提示</button>':''}</div>`:''}
+        ${project.readHelp?`<p class="callout" role="status">${esc(project.readHelp.message)}</p>`:''}
         <div class="actions">${firstPreview ? '' : `<button class="primary" data-club-action="${step===0 ? 'signup' : 'validate'}">${step===0 ? '运行并检查报名' : '运行正式检查'}</button>`}
         ${result?.passed ? `<button data-club-action="next">继续：${esc(tasks[step+1])}</button>` : ''}</div>` : ''}${resultMarkup(result)}`}
     ${project.feedback?.length ? `<section class="callout"><h3>老师的反馈</h3>${project.feedback.slice().reverse().map(item=>`<p><strong>${esc(item.teacher)}</strong> · ${esc(item.note)}</p>`).join('')}</section>` : ''}
@@ -170,7 +189,7 @@ const draftStatusMarkup = `<p id="club-save-status" class="muted" role="status">
     <div class="actions"><button type="button" id="club-restore-draft">冲突处用浏览器版本</button><button type="button" id="club-keep-saved">冲突处用本机版本</button></div>
   </div>`;
 
-export function bindClub({ post, deviceStore, onRoute }) {
+export function bindClub({ post, deviceStore, onRoute, onRetest }) {
   const root = document.querySelector('#club-root');
   let project, disposed = false, busy = false, timer, cleanupEditor;
   let savedBody, pending, activeSave, conflict;
@@ -192,11 +211,13 @@ export function bindClub({ post, deviceStore, onRoute }) {
   function paint() {
     cleanupEditor?.();
     root.innerHTML = markup(project);
+    onRetest?.(project.challenge?.retest);
     const editor = root.querySelector('#club-code');
     if (editor) {
       const controller = bindCodeEditor(editor);
       cleanupEditor = () => controller?.dispose();
-      const location = (project.challenge?.passedAt ? project.challenge.retest : project.challenge)?.location;
+      const location = (editingFollowup(project.challenge)?project.challenge.retest.followup:
+        project.challenge?.passedAt ? project.challenge.retest : project.challenge)?.location;
       root.querySelector('#club-error-line')?.addEventListener('click',()=>{
         controller?.locate(location.line,location.column);
       });
@@ -204,6 +225,9 @@ export function bindClub({ post, deviceStore, onRoute }) {
     root.querySelectorAll('[data-club-action]').forEach(button =>
       button.addEventListener('click', () => perform(button.dataset.clubAction, button.hasAttribute('data-club-preview'))));
     root.querySelector('[data-workspace-route]')?.addEventListener('click', onRoute);
+    const review=root.querySelector('[data-line-review]');
+    if (review) bindLineReview(review,body=>post('/api/club-project',body));
+    bindGuidedPractice(root,post);
     paintReceipt();
   }
 
@@ -213,7 +237,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
   }
 
   function draftKey() {
-    return 'devlabs-club-draft:' + project.directory + ':' + (project.challenge?.passedAt ? 'retest' : project.step);
+    return 'devlabs-club-draft:' + project.directory + ':' +
+      (editingFollowup(project.challenge)?'followup':project.challenge?.passedAt?'retest':project.step);
   }
 
   function status(message) {
@@ -272,7 +297,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
 
   function restoreDraft() {
     if (project.step === 3 && (!project.challenge ||
-      (project.challenge.passedAt && (project.challenge.retest?.code===undefined || project.challenge.retest.passedAt)))) return;
+      (project.challenge.passedAt&&!editingRetest(project.challenge)&&!editingFollowup(project.challenge)))) return;
     savedBody = collect();
     let raw, value;
     try {
@@ -327,7 +352,8 @@ export function bindClub({ post, deviceStore, onRoute }) {
     const draft = pending;
     activeSave = post('/api/club-project', {
       ...draft.body, baseCode: savedBody?.code, baseForm: savedBody?.form,
-      action: project.challenge?.passedAt ? 'challenge-retest-save' : project.step === 3 ? 'challenge-save' : 'save'
+      action: editingFollowup(project.challenge)?'challenge-retest-followup-save':
+        project.challenge?.passedAt ? 'challenge-retest-save' : project.step === 3 ? 'challenge-save' : 'save'
     });
     try {
       await activeSave;
@@ -357,7 +383,7 @@ export function bindClub({ post, deviceStore, onRoute }) {
     if (action === 'restore-regression' && project.regressionIssue !== 'missing' &&
         !confirm('将恢复第二关确认的反例，并把当前回归文件备份到练习仓库外。继续吗？')) return;
     const body = collect(), step = project.step;
-    const tracked = ['challenge-counterexample','challenge-check','challenge-retest-check'].includes(action);
+    const tracked = ['challenge-counterexample','challenge-check','challenge-retest-check','challenge-retest-followup-check'].includes(action);
     const isTransition = ['next','deliver'].includes(action);
     const submitted = { action, ...body };
     if (!retry && tracked && receipt.current &&

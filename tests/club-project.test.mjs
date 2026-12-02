@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {handleClubChallenge} from '../lib/club-challenge.mjs';
 import {clubPilotSummary} from '../lib/club-pilot.mjs';
+import {debugCounterexample,debugSolution} from './debug-fixtures.mjs';
 
 test('club project carries a visible fix and a student regression into a real Git delivery', async () => {
   const outer = await fs.mkdtemp(path.join(os.tmpdir(), 'devlabs-club-'));
@@ -43,17 +44,43 @@ test('club project carries a visible fix and a student regression into a real Gi
   };
   try {
     const base = new URL(endpoint).origin;
-    async function pilotPost(name, body) {
+    async function pilotPost(name, body, status=200) {
       const response = await fetch(base+'/api/'+name,{
         method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)
       });
       const data = await response.json();
-      assert.equal(response.status,200,data.error);
+      assert.equal(response.status,status,data.error);
       return data;
     }
     const {session} = await pilotPost('club-pilot-sessions',{action:'create',title:'本机试教',learners:['local']});
+    const guide=await fetch(base+'/api/quick-start').then(res=>res.json());
+    assert.equal(guide.student.length,4);assert.equal(guide.teacher.length,4);
+    const practice=await pilotPost('starter-practice',{action:'open'});
+    assert.equal(practice.exercises.length,3);
+    const basic=await pilotPost('starter-practice',{action:'run',exercise:'variable',code:'console.log(4)',prediction:'3'});
+    assert.equal(basic.history[0].output,'4');
+    assert.equal(basic.history[0].predictionMatched,false);
     await pilotPost('club-pilot',{sessionId:session.id,blocker:'boundary',second:'unobserved',help:'none',transfer:'unobserved',note:'首次运行'});
+    const record=(kind,extra={},status)=>pilotPost('club-pilot',{sessionId:session.id,kind,...extra},status);
+    const baseline=await record('baseline',{functions:'yes',arrays:'',tests:'no',git:''});
+    assert.deepEqual(baseline.baseline,{functions:'yes',arrays:null,tests:'no',git:null});
+    const pause=await record('pause',{requestId:crypto.randomUUID()});
+    assert.equal(pause.interruptions.paused,true);
+    assert.equal((await record('pause',{requestId:pause.observation.id})).observation.id,pause.observation.id);
+    await record('pause',{},400);
+    assert.equal((await record('resume')).interruptions.paused,false);
+    assert.ok((await record('intervention',{blocker:'boundary'})).firstIntervention);
+    await pilotPost('club-pilot-sessions',{action:'next-change',sessionId:session.id,nextChange:'signup-hint'});
     const initial = await api('open');
+    const mini=(exercise,fields)=>pilotPost('guided-practice',{exercise,...fields});
+    const entry=await mini('signup-capacity',{action:'open'});
+    assert.deepEqual(entry.cases[0],{id:'one-seat',label:'容量为 2，还剩一个名额'});
+    const openSeat=await mini('signup-capacity',{action:'run',caseId:'one-seat',prediction:'正式名单'});
+    assert.equal(openSeat.expected,'正式名单');
+    assert.equal(openSeat.actual,'候补名单');
+    const full=await mini('signup-capacity',{action:'run',caseId:'full',prediction:'候补名单'});
+    assert.equal(full.actual,full.expected);
+    assert.equal((await api('open')).code,initial.code);
     await api('challenge-start',{},400);
     const cwd = initial.directory;
     assert.equal((await git(cwd, 'rev-parse', '--show-toplevel')).trim(), cwd);
@@ -70,6 +97,8 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal(failed.signupPreviewed, true);
     assert.deepEqual(failed.result.checks[0].input, [{ capacity: 2, confirmed: ['阿青'], waiting: [] }, '小林']);
     assert.equal((await api('next', { step: 0 })).step, 0);
+    const help=(await api('help-read',{step:0})).readHelp;
+    assert.match(help.message,/预期名单/);
     const firstFix = initial.code.replace('+ 1 <', '+ 1 <=');
     const hardcodedName = firstFix.replaceAll(', name]', ", '小林']");
     const misleading = await api('signup', { step: 0, code: hardcodedName });
@@ -90,6 +119,11 @@ test('club project carries a visible fix and a student regression into a real Gi
     const startSecond = { step: 0, requestId: crypto.randomUUID() };
     const second = await api('next', startSecond);
     assert.equal(second.step, 1);
+    const confirmed=await mini('cancel-counterexample',{action:'run',caseId:'confirmed',prediction:'递补'});
+    const absent=await mini('cancel-counterexample',{action:'run',caseId:'absent',prediction:'不递补'});
+    assert.equal(confirmed.actual,confirmed.expected);
+    assert.notEqual(absent.actual,absent.expected);
+    assert.equal((await api('open')).regression,undefined);
     assert.equal(second.transitionReceipts, undefined);
     assert.equal((await api('next', startSecond)).observations.length, second.observations.length);
     await api('next', { ...startSecond, code: 'changed after receipt' }, 400);
@@ -179,8 +213,21 @@ test('club project carries a visible fix and a student regression into a real Gi
     await git(cwd, 'add', 'notes.txt');
     const submitDelivery = { step: 2, ...delivery, requestId: crypto.randomUUID() };
     const delivered = await api('deliver', submitDelivery);
-    assert.equal(delivered.step, 3);
+    assert.equal(delivered.step, 3, delivered.deliveryReview?.detail);
     assert.match(delivered.commit, /^[a-f0-9]+$/);
+    assert.equal(delivered.deliveryReview.passed,true);
+    const work=await fetch(base+'/api/portfolio').then(res=>res.json());
+    assert.deepEqual(work.items.map(item=>item.id),['club']);
+    assert.equal(work.items[0].commit,delivered.commit);
+    assert.equal(work.items[0].code,undefined);
+    assert.equal(work.items[0].note,undefined);
+    assert.ok((await fetch(base+'/api/followups').then(res=>res.json())).items.some(item=>item.kind==='delivery-review'));
+    await fs.writeFile(path.join(cwd,'signup.cjs'),'this is not the committed code');
+    const rechecked=await pilotPost('club-pilot',{action:'review-delivery',sessionId:session.id});
+    assert.equal(rechecked.deliveryReview.passed,true);
+    assert.equal((await fetch(base+'/api/followups').then(res=>res.json())).items.some(item=>item.kind==='delivery-review'),false);
+    assert.equal(await fs.readFile(path.join(cwd,'signup.cjs'),'utf8'),'this is not the committed code');
+    await fs.writeFile(path.join(cwd,'signup.cjs'),fixed);
     await initialize();
     const retry = await api('deliver', submitDelivery);
     assert.equal(retry.step, 3);
@@ -195,6 +242,7 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal((await command(process.execPath, ['check.cjs'], { cwd })).code, 0);
     assert.equal(await fs.readFile(orderPath, 'utf8'), orderSource);
     const started = await api('challenge-start');
+    await pilotPost('guided-practice',{action:'open',exercise:'cancel-counterexample'},400);
     assert.equal(started.commit,delivered.commit);
     assert.equal(started.challenge.source,undefined);
     await api('challenge-check',{},400);
@@ -233,6 +281,8 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal(await git(cwd,'status','--porcelain'),'A  notes.txt\n');
     const pilot=await fetch(endpoint.replace('club-project','club-pilot')).then(res=>res.json());
     assert.deepEqual(pilot.learners[0].challenge,{state:'passed',checks:7,lastResult:'passed'});
+    assert.equal(pilot.learners[0].retestSchedule.status,'scheduled');
+    assert.equal(pilot.learners[0].retestSchedule.challengePassedAt,qualified.challenge.passedAt);
     assert.equal((await api('challenge-check',checkRequest)).challenge.passedAt,qualified.challenge.passedAt);
     await api('challenge-check',{...checkRequest,code:'changed'},400);
     const statePath=path.join(directory,'state.json');
@@ -245,6 +295,33 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.ok(retest.brief.includes('promoteEligible'));
     assert.equal(retest.checks,0);
     assert.equal((await api('challenge-retest-check',{code:retest.code})).challenge.retest.result,'variant-failed');
+    const recovery=await fetch(base+'/api/club-pilot?sessionId='+session.id).then(res=>res.json());
+    assert.ok(recovery.learners[0].retestPractice.skills.includes('capacity'));
+    await api('challenge-retest-followup-start',{},400);
+    const sourceAttempt=recovery.learners[0].retestPractice.attemptId;
+    await pilotPost('club-pilot',{action:'assign-retest-practice',sessionId:session.id,attemptId:sourceAttempt,skill:'capacity'});
+    const assignments=await fetch(base+'/api/teaching?unitId=debug').then(res=>res.json());
+    const repair=assignments.teaching.assignments.find(item=>item.clubRetestAttemptId===sourceAttempt);
+    const question=(await pilotPost('route',{action:'teacher-practice',assignmentId:repair.id})).route.question;
+    const solution=debugSolution(question);
+    await pilotPost('route',{action:'debug-test',questionId:question.id,code:solution,...debugCounterexample(0)});
+    await pilotPost('route',{action:'answer',questionId:question.id,code:solution});
+    await pilotPost('teaching',{action:'review-assignment',assignmentId:repair.id,verdict:'confirmed',
+      note:'已经说明等于容量边界时的预期，并用正确的反例验证。'});
+    const followup=(await api('challenge-retest-followup-start')).challenge.retest.followup;
+    assert.match(followup.brief,/limit/);
+    assert.equal((await api('challenge-retest-followup-check',{code:'function promoteLimited(activity){return activity;}'})).challenge.retest.followup.result,'variant-failed');
+    const solutionFollowup=`function promoteLimited(activity, eligible, limit) {
+      const confirmed=[...activity.confirmed], waiting=[];
+      for (const name of activity.waiting) {
+        if (limit>0 && confirmed.length<activity.capacity && eligible.includes(name)) { confirmed.push(name); limit--; }
+        else waiting.push(name);
+      }
+      return {...activity,confirmed,waiting};
+    }`;
+    const reviewed=(await api('challenge-retest-followup-check',{code:solutionFollowup})).challenge.retest;
+    assert.ok(reviewed.followup.passedAt);
+    assert.equal(reviewed.passedAt,undefined);
     const correctRetest=`function promoteEligible(activity, eligibleNames) {
       const confirmed=[...activity.confirmed], waiting=[];
       for (const name of activity.waiting) {
@@ -268,16 +345,47 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal((await api('challenge-retest-check',retestRequest)).challenge.retest.checks,4);
     assert.equal(await git(cwd,'status','--porcelain'),'A  notes.txt\n');
     const exported=await fetch(endpoint.replace('club-project','export')).then(res=>res.json());
+    assert.equal(exported.clubPilotSessions[0].report.guidedPracticeCount,4);
     assert.equal(exported.clubPilot.observations.length,0);
     assert.equal(exported.clubPilotSessions[0].report.observations[0].note,'首次运行');
     assert.equal(exported.clubPilotSessions[0].report.hints,2);
     assert.equal(exported.clubChallengeAttempts.length,9);
     assert.deepEqual(exported.clubRetestAttempts.map(entry=>entry.status),['variant-failed','variant-failed','variant-failed','passed']);
+    assert.deepEqual(exported.clubRetestFollowup.map(entry=>entry.status),['variant-failed','passed']);
     assert.deepEqual(exported.clubPilotSessions[0].report.retest,{state:'passed',checks:4});
+    assert.equal(exported.clubPilotSessions[0].report.retestSchedule.status,'completed');
+    assert.equal(exported.clubPilotSessions[0].nextChange,'signup-hint');
     const kinds=exported.clubPilotSessions[0].report.timeline.map(entry=>entry.kind);
     assert.ok(kinds.indexOf('first-run')>kinds.indexOf('hint'));
     assert.ok(kinds.includes('observation') && kinds.includes('retest-passed'));
     assert.deepEqual(exported.clubChallengeAttempts[1].baselineActual.waiting,['乙','丙','丁']);
+    const reviewBody={action:'read-line-review',sessionId:session.id};
+    const originalReview=await pilotPost('club-pilot',reviewBody);
+    const comment={...reviewBody,action:'write-line-review',commit:originalReview.commit,line:2,
+      note:'请解释边界变化，以及如何验证最后一个名额。',requestId:crypto.randomUUID()};
+    assert.equal((await pilotPost('club-pilot',comment)).comments.length,1);
+    assert.equal((await pilotPost('club-pilot',comment)).comments.length,1);
+    await api('write-line-review',comment,403);
+    await fs.writeFile(path.join(cwd,'signup.cjs'),fixed+'\n// explain the boundary\n');
+    await git(cwd,'commit','-qm','Explain capacity boundary','--only','--','signup.cjs');
+    const revision=await api('append-reviewed-revision');
+    assert.equal(revision.revisions.length,1);
+    assert.equal(revision.comments[0].commit,originalReview.commit);
+    assert.match(revision.diff,/explain the boundary/);
+    assert.equal((await api('append-reviewed-revision')).revisions.length,1);
+    assert.equal((await api('open')).commit,delivered.commit);
+    await git(cwd,'rm','--cached','README.md');
+    const tree=(await git(cwd,'write-tree')).trim();
+    const withoutReadme=(await git(cwd,'commit-tree',tree,'-p','HEAD','-m','Fixture: remove required file')).trim();
+    assert.ok(await fs.stat(path.join(cwd,'README.md')));
+    const saved=JSON.parse(await fs.readFile(statePath,'utf8'));
+    saved.clubProject.codeReviewRevisions.at(-1).commit=withoutReadme;
+    await fs.writeFile(statePath,JSON.stringify(saved));
+    await initialize();
+    const missing=(await pilotPost('club-pilot',{action:'review-delivery',sessionId:session.id})).deliveryReview;
+    assert.equal(missing.passed,false);
+    assert.equal(missing.stage,'files');
+    assert.match(missing.detail,/README.md/);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await fs.rm(outer, { recursive: true, force: true });

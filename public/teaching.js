@@ -12,6 +12,19 @@ const verdictClass=item=>item.reviewOutcome==='confirmed'||item.reviewPassed||it
 const evaluationLabel=item=>item.reviewOutcome==='confirmed'||item.reviewPassed?'人工核对确认':item.status==='unassessed'&&item.reviewOutcome!=='needs-practice'?'自动无法评估':item.passed?'通过':'待补练';
 export const teachingMarkup=()=>`<div class="intro"><div><div class="eyebrow">LEARNING DETAIL</div><h1>从一次作答，走到下一次进步。</h1><p>查看尝试与考核，记录现场追问，安排补练，再回来检查变化。</p></div></div><div id="teaching-root"><p id="teaching-load-status" role="status">正在读取学习详情…</p><button id="teaching-retry" hidden>重新读取</button></div>`;
 function reviewMarkup(review){return `<div class="teacher-note"><strong>第 ${review.round} 轮 · ${review.verdict==='confirmed'?'已展示理解':'继续补练'}</strong><p>${esc(review.note)}</p>${review.prompt?`<p>追问：${esc(review.prompt)}</p>`:''}<span class="muted">${date(review.at)} · ${helps[review.help]||'未记录帮助'} · 教师观察</span></div>`;}
+
+function skillEvidence(report, unit, variant) {
+ const key=unit.id+':'+variant;
+ const matches=report.attempts.filter(attempt=>attempt.question.skillKeys?.includes(key));
+ // Legacy attempts without explicit skill keys remain in their original history.
+ const reviews=report.teaching.assignments.filter(item=>item.unitId===unit.id&&item.variant===variant).flatMap(item=>item.reviews);
+ const group=(title,rows,render=attemptMarkup)=>`<details><summary>${title} · ${rows.length} 条</summary>
+   ${rows.length?rows.slice().reverse().map(render).join(''):'<p>暂无已归入本技能的证据。</p>'}</details>`;
+ return group('训练与指定补练',matches.filter(a=>['training','teacher-practice'].includes(a.mode)))+
+   group('已结束的独立考核',matches.filter(a=>a.mode==='assessment'&&a.assessmentPurpose!=='delayed'))+
+   group('教师追问',reviews,reviewMarkup)+
+   group('延迟复测',matches.filter(a=>a.mode==='assessment'&&a.assessmentPurpose==='delayed'));
+}
 export function studentFeedbackMarkup(teaching={observations:[],assignments:[]},activeExam=false){
  const pending=teaching.assignments.filter(a=>a.status!=='completed'),completed=teaching.assignments.filter(a=>a.status==='completed');
  const card=a=>`<article class="feedback-card ${a.status==='completed'?'feedback-complete':''}"><div class="feedback-title"><strong>${esc(a.unitTitle)} · ${esc(a.concept)}</strong><span class="badge">${states[a.status]}</span></div><p>${esc(a.reason)}</p><p>第 ${a.round} 轮补练：${a.completedPasses||0} / ${a.requiredPasses} 项验收通过</p>${a.reviews.map(reviewMarkup).join('')}${['assigned','working'].includes(a.status)?`<button class="primary" data-teacher-practice="${a.id}" ${activeExam?'disabled':''}>${a.status==='working'?'继续指定补练':'开始指定补练'} →</button>`:a.status==='awaiting-review'?'<p class="muted">补练验收已完成，等待教师现场追问。独立考核结果单独记录。</p>':''}</article>`;
@@ -95,6 +108,16 @@ export function bindTeaching({unitId='values',onUnitChange=()=>{}}={}){
   <section class="panel"><div class="panel-head">安排针对性补练</div><div class="below-body"><form id="assignment-form"><label class="field-label">薄弱概念<select name="variant" class="text-field">${u.concepts.map((c,i)=>`<option value="${i}">${esc(c)}</option>`).join('')}</select></label><label class="field-label">通过任务数<input name="requiredPasses" class="text-field" type="number" min="1" max="5" value="2" required></label><label class="field-label">关联考核<select name="assessmentId" class="text-field">${examOptions}</select></label><label class="field-label">关联教师观察<select name="observationId" class="text-field"><option value="">不关联观察</option>${observations.slice().reverse().map(o=>`<option value="${o.id}">${date(o.at)} · ${esc(o.note.slice(0,35))}</option>`).join('')}</select></label><label class="field-label">补练原因与建议<textarea name="reason" class="text-field" rows="3" required minlength="10" maxlength="4000" placeholder="告诉学生需要练什么、为什么，以及怎样验证。"></textarea></label><p class="muted">使用对应概念的新题号与数据。补练通过后进入教师追问，自动考核成绩保持独立。</p><button class="primary" type="submit">发送到学生待办</button></form></div></section></div>
   <section class="panel teaching-section"><div class="panel-head">指定补练与后续变化</div><div class="below-body">${assignments.length?assignments.slice().reverse().map(a=>`<article class="feedback-card ${a.status==='completed'?'feedback-complete':''}" data-assignment-card="${a.id}"><div class="feedback-title"><strong>${esc(a.concept)}</strong><span class="badge">${states[a.status]}</span></div><p>${esc(a.reason)}</p><p>第 ${a.round} 轮：${a.completedPasses||0}/${a.requiredPasses} 项通过</p>${a.attemptIds.length?`<details><summary>查看补练前后记录（${a.attemptIds.length} 次尝试）</summary>${report.attempts.filter(x=>a.attemptIds.includes(x.id)).map(attemptMarkup).join('')}</details>`:''}${a.reviews.map(reviewMarkup).join('')}${a.status==='awaiting-review'?`<form id="review-${a.id}" data-assignment-review="${a.id}"><label class="field-label">现场追问<textarea name="prompt" class="text-field" rows="2"></textarea></label><label class="field-label">实际帮助<select name="help" class="text-field">${Object.entries(helps).map(([key,value])=>`<option value="${key}">${value}</option>`).join('')}</select></label><label class="field-label">观察与再验证结果<textarea name="note" class="text-field" rows="3" required minlength="10" maxlength="4000" placeholder="记录学生能否解释、修改和验证，至少 10 字。"></textarea></label><div class="actions"><button type="submit" name="verdict" value="confirmed" class="primary">记录：已展示理解</button><button type="submit" name="verdict" value="needs-practice">继续一轮补练</button></div></form>`:''}</article>`).join(''):'<p>尚未安排指定补练。</p>'}</div></section>
   <section class="panel teaching-section"><div class="panel-head">教师观察历史<span class="muted">与自动验收分开记录</span></div><div class="below-body">${observations.slice().reverse().map(o=>`<article class="teacher-note"><strong>${kinds[o.kind]} · ${outcomes[o.outcome]}</strong>${o.prompt?`<p>追问：${esc(o.prompt)}</p>`:''}<p>${esc(o.note)}</p><p class="muted">${date(o.at)} · ${helps[o.help]}</p></article>`).join('')||'<p>尚无现场观察。</p>'}</div></section>`;
+  const skills=document.createElement('section');
+  skills.className='panel teaching-section below-body';
+  skills.innerHTML=`<h2>按技能查看学习证据</h2><label class="field-label">技能<select class="text-field">
+    ${u.concepts.map((concept,index)=>`<option value="${index}">${esc(concept)}</option>`).join('')}
+    </select></label><div data-skill-evidence></div>`;
+  const picker=skills.querySelector('select'), evidence=skills.querySelector('[data-skill-evidence]');
+  const show=()=>{evidence.innerHTML=skillEvidence(report,u,Number(picker.value));};
+  picker.onchange=show;
+  show();
+  root.querySelector('.teaching-selector').after(skills);
   restore();
   root.querySelectorAll('[data-evaluation-review]').forEach(form=>form.onsubmit=e=>{e.preventDefault();submit({action:'resolve-evaluation',evaluationId:form.dataset.evaluationReview,note:form.elements.note.value,verdict:e.submitter.value},form);});
   root.querySelector('#teaching-unit').onchange=async event=>{

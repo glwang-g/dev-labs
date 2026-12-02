@@ -54,6 +54,11 @@ test('student-designed counterexamples, private regression, matched remediation 
   r=await trial(r,0,r.route.question.code);assert.equal(r.route.lab.debug.lastTrial.exposesBug,true);assert.equal(r.route.lab.debug.lastTrial.candidate.passed,false);assert.equal(r.route.question.debugTools.hasCounterexample,true);assert.equal(r.route.units.find(u=>u.id==='debug').trained.length,0);
   r=await api('answer',{questionId:id,code:r.route.question.code});assert.equal(r.route.lab.lastResult.passed,false);assert.ok(r.route.lab.lastResult.checks.some(c=>c.name==='学生回归反例 1'));
   for(let i=0;i<5;i++)r=await api('debug-test',{questionId:id,code,testArgs:JSON.stringify([[{amount:i+10,status:'paid'}],i+10]),testExpected:'1'});assert.equal(r.route.lab.debug.regressions.filter(c=>c.questionId===id).length,4);
+  r=await api('debug-test',{questionId:id,code,...debugCounterexample(0),rule:'恰好等于门槛'});
+  assert.ok(r.route.lab.debug.regressions.some(item=>item.label==='恰好等于门槛'));
+  r=await api('debug-library-run',{questionId:id,code});
+  assert.equal(r.route.lab.debug.libraryRun.outcomes.length,4);
+  assert.equal(r.route.units.find(u=>u.id==='debug').trained.length,0);
   r=await api('answer',{questionId:id,code});assert.equal(r.route.lab.lastResult.passed,true);assert.equal(r.route.lab.lastResult.checks.length,9);
   for(let variant=1;variant<4;variant++){
    r=await open(variant);id=r.route.question.id;code=debugSolution(r.route.question);const input=debugCounterexample(variant);await api('lab-draft',{labId:r.route.lab.id,questionId:id,code,...input});
@@ -63,6 +68,7 @@ test('student-designed counterexamples, private regression, matched remediation 
    r=await api('answer',{questionId:id,code});assert.equal(r.route.lab.lastResult.passed,true);
   }
   r=await api('unit-exam');assert.equal(r.route.question.debugTools,null);assert.equal(r.route.question.knowledge,undefined);await api('debug-test',{questionId:r.route.question.id,code:'',...debugCounterexample(0)},400);await api('hint',{},400);
+  await api('debug-library-run',{questionId:r.route.question.id,code:''},400);
   const active=await fetch(base+'/api/teaching?unitId=debug').then(r=>r.json());assert.equal(active.attempts.some(a=>a.examId===r.route.exam.id),false);
   while(!r.route.exam.finished)r=await solveExam(true);assert.equal(r.route.exam.passed,false);assert.deepEqual(r.route.units.find(u=>u.id==='debug').remediation.targets.map(t=>t.key),['debug:2']);
   r=await open(0);r=await trial(r,0,debugSolution(r.route.question));r=await api('answer',{questionId:r.route.question.id,code:debugSolution(r.route.question)});assert.equal(r.route.units.find(u=>u.id==='debug').needs,2);await api('unit-exam',{},400);

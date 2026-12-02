@@ -36,9 +36,11 @@ test('open Labs diagnose optional prerequisites, preserve separate scenes and dr
   r=await api('select',{labId:labId('values',3)});assert.equal(r.route.lab.entry.status,'ready');r=await api('practice',{labId:labId('values',3)});const valuesQuestion=r.route.question;
   assert.deepEqual(await api('lab-draft',{labId:labId('values',3),questionId:valuesQuestion.id,answer:'my prediction',ackOnly:true}),{saved:true});
   r=await api('answer',{questionId:valuesQuestion.id,answer:'wrong'});assert.equal(r.route.lab.lastResult.passed,false);
+  assert.deepEqual(r.route.labs.filter(l=>l.inProgress).map(l=>l.id).sort(),[labId('http'),labId('values',3)].sort());
   r=await api('select',{labId:labId('http')});assert.equal(r.route.question.id,httpQuestion);assert.equal(r.route.lab.projectDrafts['app.cjs'].code,appDraft);assert.equal(r.route.lab.entry.status,'gaps');
   r=await api('select',{labId:labId('values',3)});assert.equal(r.route.question.id,valuesQuestion.id);assert.equal(r.route.lab.draft.answer,'my prediction');assert.equal(r.route.lab.lastResult.passed,false);
   r=await api('answer',{questionId:valuesQuestion.id,answer:predict(valuesQuestion)});assert.deepEqual(r.route.units[0].trained,[3]);assert.equal(r.route.lab.lastResult.code,valuesQuestion.code);assert.equal(r.route.units[0].passed,false);
+  assert.equal(r.route.labs.find(l=>l.id===labId('values',3)).inProgress,false);
   for(let i=0;i<3;i++){r=await api('practice');assert.equal(r.route.lab.variant,i);r=await api('answer',{questionId:r.route.question.id,answer:predict(r.route.question)});}
   r=await api('unit-exam');r=await api('answer',{questionId:r.route.question.id,answer:predict(r.route.question)});const examId=r.route.exam.id,examQuestion=r.route.question.id;
   await api('select',{labId:labId('data')},400);r=await api('exam-pause');assert.equal(r.route.exam.paused,true);

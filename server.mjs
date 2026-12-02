@@ -1,8 +1,15 @@
 import {createAccounts} from './lib/accounts.mjs';
+import {importGuestWorkspace,workspaceContents} from './lib/workspace-copy.mjs';
 import {randomUUID} from 'node:crypto';
 import {createClubProject} from './lib/club-project.mjs';
+import {createInventoryTransfer} from './lib/inventory-transfer.mjs';
+import {createInventoryRetest,inventoryRetestStatus,inventoryDeliveryEvidence} from './lib/inventory-retest.mjs';
+import {inspectPython} from './lib/runtime-preflight.mjs';
+import {createInventoryPort,inventoryPortStatus,inventoryPortEvidence} from './lib/inventory-port.mjs';
+import {nextProjectStep,projectJourney} from './lib/project-journey.mjs';
+import {createProjectEvidence} from './lib/project-evidence.mjs';
 import {challengeView} from './lib/club-challenge.mjs';
-import {clubPilotSummary,recordClubPilot,createPilotSessions,pilotReadiness} from './lib/club-pilot.mjs';
+import {clubPilotSummary,recordClubPilot,createPilotSessions,pilotReadiness,pilotPractice,retestPractice} from './lib/club-pilot.mjs';
 import {upgradeDebug} from './lib/debug-upgrade.mjs';
 import {upgradeAggregate} from './lib/aggregate-upgrade.mjs';
 import {archiveAssessment,publicTeaching,teachingReport,handleTeaching} from './lib/teaching-service.mjs';
@@ -13,6 +20,7 @@ import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public
 import { stateAfterResult, transitionLearning, transitionStage } from './public/learning-machine.js';
 import { scenarioFor, bindLesson, shopFromAttempt } from './public/lesson-world.js';
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +31,17 @@ import { tasks, stages, publicTasks } from './lib/curriculum.mjs';
 import { casesFor } from './lib/checks.mjs';
 import { completionPolicy } from './public/completion-policy.js';
 import { stageCompletion, nextStageTask } from './public/journey.js';
+import {trialApis,trialOrigin,verifyTrialImage,createTrialRunner,trialDockerCommand} from './lib/trial-runtime.mjs';
+import {starterPractice,followupEntries,portfolioItems} from './lib/learning-extras.mjs';
+import {handleGuidedPractice} from './lib/guided-practice.mjs';
+import {createCustomTasks,isTeacherTaskAction} from './lib/custom-tasks.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const pilotBuild = createHash('sha256');
+for (const file of ['public/club-project.js','lib/club-project.mjs','lib/club-challenge.mjs','lib/curriculum.mjs','lib/guided-practice.mjs','public/guided-practice.js']) {
+  pilotBuild.update(await fs.readFile(path.join(ROOT,file)));
+}
+const pilotRevision=pilotBuild.digest('hex').slice(0,12);
 const requestedData = path.resolve(process.env.DEVLABS_DATA_DIR || path.join(ROOT, '.devlabs'));
 await fs.mkdir(requestedData, { recursive: true });
 const BASE = await fs.realpath(requestedData);
@@ -63,18 +80,22 @@ async function bodyOf(req) {
   }
   return body ? JSON.parse(body) : {};
 }
-function createWorkspace(DATA) {
+function createWorkspace(DATA, trialRunner) {
 const PROJECT = path.join(DATA, 'order-service');
-const runCommand = (bin,args,options={}) => command(bin,args,{...options,home:DATA});
+const runCommand = (bin,args,options={}) => bin===process.execPath&&trialRunner ? trialRunner(args,options) :
+  command(bin,args,{...options,home:DATA});
 const editable = ['store.cjs', 'app.cjs', 'README.md'];
 const projectFiles = [...editable, 'package.json', 'start.cjs', 'checks.cjs'];
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 let state, busy = false;
 function outwardState(){
-  const {teachingReceipts,clubPilot,clubProject,...visible}=state;
-  const project = clubProject && {...clubProject, challenge:challengeView(clubProject.challenge)};
-  return {...visible,clubProject:project,teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};
+  const {teachingReceipts,clubPilot,clubProject,inventoryRetest,inventoryPort,...visible}=state;
+  const project = clubProject && {...clubProject, challenge:challengeView(clubProject.challenge,state.teaching?.assignments)};
+  const journey=projectJourney(state);
+  return {...visible,clubProject:project,inventoryRetest:inventoryRetestStatus(state),inventoryPort:inventoryPortStatus(state),
+    projectJourney:journey,projectNext:nextProjectStep(journey),
+    teaching:publicTeaching(state),route:state.route?publicRoute(state.route):undefined,branchUnit:state.branchUnit?publicUnit(state.branchUnit):undefined};
 }
 function record(action, payload = {}) { state.learningEvents ||= []; state.learningEvents.push({ sequence: state.learningEvents.length + 1, at: now(), actor: 'learner', action, ...payload }); }
 async function persist() {
@@ -162,9 +183,23 @@ async function evaluate(task, body, initialProject) {
   return {status, passed:status==='passed', checks, error:failedRun?.error||null, diagnostic:failedRun?.diagnostic||checks.find(c=>c.status==='unassessed')?.diagnostic||null, sourceHash:digest(code)};
 }
 const handleClubProject = createClubProject({ directory: path.join(DATA, 'club-signup'), template: path.join(ROOT, 'templates/club-signup'), command: runCommand, evaluate });
+const handleInventoryTransfer = createInventoryTransfer({directory:path.join(DATA,'inventory-transfer'),
+  template:path.join(ROOT,'templates/inventory-transfer'),command:runCommand});
+const handleInventoryRepair = createInventoryTransfer({directory:path.join(DATA,'inventory-repair'),
+  template:path.join(ROOT,'templates/inventory-transfer'),command:runCommand,repair:true});
+const handleInventoryRetest = createInventoryRetest({directory:path.join(DATA,'inventory-retest'),
+  template:path.join(ROOT,'templates/inventory-transfer'),tool:path.join(ROOT,'tools/inventory-retest.mjs'),command:runCommand});
+const handleInventoryPort = createInventoryPort({directory:path.join(DATA,'inventory-port'),sourceDirectory:path.join(DATA,'inventory-retest'),
+  template:path.join(ROOT,'templates/inventory-port'),inventoryTemplate:path.join(ROOT,'templates/inventory-transfer'),command:runCommand});
+const readProjectEvidence=createProjectEvidence({directory:DATA,command:runCommand});
 
 async function handle(req, res, url, principal) {
     try {
+      if (req.method==='GET'&&url.pathname==='/api/project-evidence') return json(res,200,await readProjectEvidence(state,{
+        eventId:url.searchParams.get('event'),verify:url.searchParams.get('verify')==='1'
+      }));
+      if (req.method==='GET'&&url.pathname==='/api/runtime-check') return json(res,200,{python:await inspectPython(runCommand)});
+      if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});
@@ -194,6 +229,10 @@ async function handle(req, res, url, principal) {
           state:outwardState(), routeEvidence:teachingReport(state,null,publicRoute(state.route)),
           clubChallengeAttempts:state.clubProject?.challenge?.attempts || [],
           clubRetestAttempts:state.clubProject?.challenge?.retest?.attempts || [],
+          clubRetestFollowup:state.clubProject?.challenge?.retest?.followup?.attempts || [],
+          inventoryRetestAttempts:state.inventoryRetest?.attempts||[],
+          inventoryRetestDelivery:inventoryDeliveryEvidence(state.inventoryRetest),
+          inventoryPortEvidence:inventoryPortEvidence(state),
           clubPilot:principal ? undefined : clubPilotSummary(state), clubPilotSessions, project:await files() });
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
@@ -201,11 +240,63 @@ async function handle(req, res, url, principal) {
         busy = true;
         try {
           const body = await bodyOf(req);
+          if (url.pathname==='/api/guided-practice') {
+            const result=handleGuidedPractice(state,body);
+            if (body.action==='run') await persist();
+            return json(res,200,result);
+          }
+          if (url.pathname==='/api/starter-practice') {
+            const result=await starterPractice(state,body,evaluate);
+            if (body.action==='run') await persist();
+            return json(res,200,result);
+          }
+          if (url.pathname==='/api/device-check') {
+            const joined=req.activePilot;
+            if (!joined) return json(res,400,{error:'加入老师创建的场次后再确认就绪。'});
+            state.deviceCheck={sessionId:joined.id,https:Boolean(req.socket.encrypted),at:now()};
+            await persist();
+            return json(res,200,state.deviceCheck);
+          }
           if (url.pathname === '/api/club-pilot') {
             const selected=await pilotSession(principal?.id||'local',body.sessionId);
             const learner=principal?req.headers['x-devlabs-learner']:'local';
             if(selected&&!selected.learners.includes(learner))return json(res,403,{error:'该学员不在本场试教中。'});
-            const observation = recordClubPilot(state, body, !selected?.endedAt);
+            if (['delivery-diff','delivery-recheck','delivery-comment','delivery-comment-status'].includes(body.action)) {
+              const result=await handleInventoryRetest(state,body,{teacher:true});
+              if (body.action!=='delivery-diff') await persist();
+              return json(res,200,result);
+            }
+            let observation;
+            if (body.action==='assign-practice') {
+              const source=state.clubPilot?.find(item=>item.id===body.observationId&&item.sessionId===selected?.id);
+              const match=source&&Object.hasOwn(pilotPractice,source.blocker)&&pilotPractice[source.blocker];
+              if (!match) throw new Error('找不到本场可安排补练的观察。');
+              const existing=state.teaching?.assignments.find(item=>item.pilotObservationId===source.id);
+              if (!existing) {
+                const assignment=handleTeaching(state,{action:'assign',...match,requiredPasses:1},publicRoute(state.route));
+                assignment.pilotObservationId=source.id;
+              }
+            } else if (body.action==='assign-retest-practice') {
+              if (typeof body.attemptId!=='string'||!Object.hasOwn(retestPractice,body.skill)) throw new Error('请选择有效的复测薄弱点。');
+              const last=state.clubProject?.challenge?.retest?.attempts.at(-1);
+              const match=last?.id===body.attemptId&&last?.failedSkills?.includes(body.skill)&&
+                Object.hasOwn(retestPractice,body.skill)&&retestPractice[body.skill];
+              const existing=state.teaching?.assignments.find(a=>a.clubRetestAttemptId===body.attemptId&&a.clubRetestSkill===body.skill);
+              if (!existing && !match) throw new Error('只能从最新一次复测中有明确证据的薄弱点安排补练。');
+              if (!existing) {
+                const assignment=handleTeaching(state,{action:'assign',...match,requiredPasses:1},publicRoute(state.route));
+                assignment.clubRetestAttemptId=last.id;
+                assignment.clubRetestSkill=body.skill;
+              }
+            } else if (['read-line-review','write-line-review'].includes(body.action)) {
+              const review=await handleClubProject(state,body);
+              if (body.action==='write-line-review') await persist();
+              return json(res,200,review);
+            } else if (body.action==='review-delivery') {
+              await handleClubProject(state,{action:'review-committed-delivery'});
+            } else {
+              observation=recordClubPilot(state,body,body.kind==='inventory-retest'||!selected?.endedAt);
+            }
             await persist();
             return json(res, 200, { observation, ...clubPilotSummary(state,selected) });
           }
@@ -252,9 +343,27 @@ async function handle(req, res, url, principal) {
             return json(res, 200, { saved: true, result, teaching: publicTeaching(state) });
           }
           if (url.pathname === '/api/club-project') {
+            if (['review-committed-delivery','write-line-review'].includes(body.action)) {
+              return json(res,403,{error:'请从试教复盘发起交付复查或审阅。'});
+            }
             const result = await handleClubProject(state, body);
             await persist();
             return json(res, 200, result);
+          }
+          if (['/api/inventory-transfer','/api/inventory-repair'].includes(url.pathname)) {
+            const result=await (url.pathname==='/api/inventory-repair'?handleInventoryRepair:handleInventoryTransfer)(state,body);
+            await persist();
+            return json(res,200,result);
+          }
+          if (url.pathname==='/api/inventory-retest') {
+            const result=await handleInventoryRetest(state,body);
+            if (body.action!=='delivery-diff') await persist();
+            return json(res,200,result);
+          }
+          if (url.pathname==='/api/inventory-port') {
+            const result=await handleInventoryPort(state,body);
+            await persist();
+            return json(res,200,result);
           }
           if(url.pathname==='/api/route') {
             const result=await handleRoute(state,body,async(q,b)=>{
@@ -426,18 +535,27 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-evidence.js':'project-evidence.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);
     } catch (e) { json(res, 400, { error: e.message?.slice(0, 2500) || '操作失败' }); }
 
 }
-return {initialize, handle, clubPilot: session => clubPilotSummary(state,session), clubReadiness:()=>pilotReadiness(state)};
+return {initialize,handle,evaluateFunction:evaluate,clubPilot:session=>clubPilotSummary(state,session),clubReadiness:()=>pilotReadiness(state),
+  followups:()=>followupEntries(state), deviceCheck:()=>state.deviceCheck,
+  async importTo(destination,guestId) {
+    if (busy) throw new Error('匿名练习正在保存，请稍后重试。');
+    busy=true;
+    try { await importGuestWorkspace(DATA,destination,guestId); }
+    finally { busy=false; }
+  }
+};
 }
 
 const legacy = createWorkspace(BASE);
 const pilotSessions=createPilotSessions(BASE);
+const customTasks=createCustomTasks(BASE,legacy.evaluateFunction);
 async function pilotSession(owner,id,sessions) {
   if (!id) return null;
   const selected=(sessions||await pilotSessions.list(owner)).find(entry=>entry.id===id);
@@ -445,31 +563,97 @@ async function pilotSession(owner,id,sessions) {
   return selected;
 }
 export const initialize = legacy.initialize;
-export function createServer({ accountMode = false } = {}) {
+export function createServer({ accountMode = false, trial } = {}) {
+  if (trial&&!accountMode) throw new Error('多设备试教需要账号模式。');
   const accounts = accountMode ? createAccounts(path.join(BASE,'accounts.sqlite')) : null;
   const workspaces = new Map();
+  async function activePilotFor(principal,links=accounts?.list(principal)) {
+    if (principal?.role!=='student') return null;
+    const teacher=links.relationships.find(item=>item.status==='active')?.teacher;
+    if (!teacher) return null;
+    const joined=(await pilotSessions.list(teacher)).findLast(item=>!item.endedAt&&item.learners.includes(principal.id));
+    return joined&&accounts.active(principal.id,teacher)?joined:null;
+  }
+  async function learnerRecord(id) {
+    const live=workspaces.get(id);
+    if(live)return {workspace:await live};
+    const snapshot=await fs.readFile(path.join(BASE,'learners',id,'state.json'),'utf8')
+      .catch(error=>{if(error.code!=='ENOENT')throw error;});
+    return {saved:snapshot&&JSON.parse(snapshot)};
+  }
   async function workspaceFor(principal) {
     const id = principal.id;
     if (!workspaces.has(id)) {
-      const workspace=createWorkspace(path.join(BASE,principal.role==='guest'?'guests':'learners',id));
+      const workspace=createWorkspace(path.join(BASE,principal.role==='guest'?'guests':'learners',id),trial?.run);
       const opening=workspace.initialize().then(()=>workspace).catch(error=>{workspaces.delete(id);throw error;});
       workspaces.set(id,opening);
     }
     return workspaces.get(id);
   }
 
-  const server = http.createServer(async (req,res)=>{
+  async function handleRequest(req,res) {
     res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('referrer-policy', 'no-referrer');
     const localHost = `127.0.0.1:${req.socket.localPort}`;
-    if (![localHost, `localhost:${req.socket.localPort}`].includes(req.headers.host)) return json(res, 403, { error: '只允许本机访问' });
-    if (req.headers.origin && ![`http://${localHost}`, `http://localhost:${req.socket.localPort}`].includes(req.headers.origin)) return json(res, 403, { error: '来源不匹配' });
+    const hosts=trial?[trial.origin.host]:[localHost,`localhost:${req.socket.localPort}`];
+    const origins=trial?[trial.origin.origin]:hosts.map(host=>'http://'+host);
+    if (!hosts.includes(req.headers.host)) return json(res, 403, { error: '请求地址与当前服务配置不匹配。' });
+    if (req.headers.origin && !origins.includes(req.headers.origin)) return json(res, 403, { error: '来源不匹配' });
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
-    const url = new URL(req.url, `http://${localHost}`);
+    const url = new URL(req.url, origins[0]);
+    if (trial&&url.pathname.startsWith('/api/')&&!trialApis.has(url.pathname)) {
+      return json(res,403,{error:'多设备试教仅开放社团项目和对应教师记录。'});
+    }
     try {
       const principal=accounts?.session(req);
+      if (url.pathname==='/api/quick-start'&&req.method==='GET') {
+        const guide=await fs.readFile(path.join(ROOT,'docs','QUICK_START.md'),'utf8');
+        const [,student,teacher]=guide.split(/^## .+$/m);
+        const steps=section=>section?.split('\n').map(line=>line.match(/^\d+\. (.+)$/)?.[1]).filter(Boolean)||[];
+        return json(res,200,{student:steps(student),teacher:steps(teacher)});
+      }
       if (url.pathname==='/api/session' && req.method==='GET') {
-        return json(res,200,{enabled:accountMode, principal:principal||null,...accounts?.list(principal)});
+        const links=accounts?.list(principal);
+        const joined=await activePilotFor(principal,links);
+        return json(res,200,{enabled:accountMode, trial:Boolean(trial), principal:principal||null,...links,
+          ...(joined?{activePilot:{title:joined.title,startedAt:joined.startedAt}}:{})});
+      }
+      if (url.pathname==='/api/device-check'&&req.method==='GET') {
+        const links=accounts?.list(principal);
+        const joined=await activePilotFor(principal,links);
+        return json(res,200,{https:Boolean(req.socket.encrypted),requiresHttps:Boolean(trial),accountMode,
+          loggedIn:principal?.role==='student',bound:principal?.role==='student'&&links.relationships.some(r=>r.status==='active'),
+          session:joined?{title:joined.title}:null});
+      }
+      if (url.pathname==='/api/followups'&&req.method==='GET') {
+        if (!accountMode) return json(res,200,{items:legacy.followups().map(item=>({...item,learner:'本机学员'}))});
+        if (principal?.role!=='teacher'||req.headers['x-devlabs-account']!==principal.id) {
+          return json(res,403,{error:'教师登录后可查看跟进队列。'});
+        }
+        const rows=await Promise.all(accounts.list(principal).relationships.filter(r=>r.status==='active').map(async relation=>{
+          const {workspace,saved}=await learnerRecord(relation.student);
+          return accounts.active(relation.student,principal.id)?(workspace?.followups()||followupEntries(saved))
+            .map(item=>({...item,learnerId:relation.student,learner:relation.studentName})):[];
+        }));
+        return json(res,200,{items:rows.flat()});
+      }
+      if (url.pathname==='/api/custom-tasks'&&req.method==='POST') {
+        const body=await bodyOf(req);
+        const teacherAction=isTeacherTaskAction(body.action);
+        if (accountMode&&(!principal||principal.role!==(teacherAction?'teacher':'student')||
+            req.headers['x-devlabs-account']!==principal.id)) {
+          return json(res,403,{error:'需要匹配的教师或学生账号。'});
+        }
+        const learners=accountMode&&teacherAction?accounts.list(principal).relationships.filter(r=>r.status==='active')
+          .map(r=>({id:r.student,name:r.studentName})):[{id:'local',name:'本机学员'}];
+        const result=await customTasks(principal?.id||'local',body,learners.map(item=>item.id));
+        return json(res,200,body.action==='teacher'?{...result,learners}:result);
+      }
+      if (url.pathname==='/api/guest-preview' && req.method==='GET' && accountMode) {
+        if (principal?.role!=='guest' || req.headers['x-devlabs-account']!==principal.id) {
+          return json(res,403,{error:'只能预览当前匿名会话的练习。'});
+        }
+        return json(res,200,await workspaceContents(path.join(BASE,'guests',principal.id)));
       }
       if ((url.pathname==='/api/club-pilot'&&req.method==='GET') ||
           (url.pathname==='/api/club-pilot-sessions'&&req.method==='POST')) {
@@ -482,30 +666,33 @@ export function createServer({ accountMode = false } = {}) {
           .map(relation=>({id:relation.student,name:relation.studentName})):[{id:'local',name:'本机学员'}];
         if (req.method==='POST') {
           const body=await bodyOf(req);
-          const session=await pilotSessions.change(owner,body,active.map(learner=>learner.id));
+          const session=await pilotSessions.change(owner,body,active.map(learner=>learner.id),pilotRevision);
           return json(res,200,{session});
         }
         const sessions=await pilotSessions.list(owner);
         const selected=await pilotSession(owner,url.searchParams.get('sessionId'),sessions);
+        const previous=selected&&sessions.slice(0,sessions.indexOf(selected)).findLast(item=>item.endedAt);
         const records=await Promise.all(active.map(async learner=>{
           const inCohort=!selected||selected.learners.includes(learner.id);
           const liveSession=sessions.find(item=>!item.endedAt&&item.learners.includes(learner.id));
-          const summarize=(readiness,summary)=>({ ...learner, readiness, activeSession:liveSession?.title,
-            summary:inCohort?summary():null });
-          if(!accountMode)return summarize(legacy.clubReadiness(),()=>legacy.clubPilot(selected));
-          const existing=workspaces.get(learner.id);
-          if(existing){
-            const workspace=await existing;
-            return summarize(workspace.clubReadiness(),()=>workspace.clubPilot(selected));
-          }
-          const snapshot=await fs.readFile(path.join(BASE,'learners',learner.id,'state.json'),'utf8')
-            .catch(error=>{if(error.code!=='ENOENT')throw error;});
-          const saved=snapshot&&JSON.parse(snapshot);
-          return summarize(pilotReadiness(saved),()=>clubPilotSummary(saved,selected));
+          const summarize=(readiness,summary,deviceCheck)=>({ ...learner, readiness, activeSession:liveSession?.title,
+            summary:inCohort?summary(selected):null,
+            previous:previous?.learners.includes(learner.id)?summary(previous):null,
+            deviceCheck:selected&&deviceCheck?.sessionId===selected.id?{at:deviceCheck.at,https:deviceCheck.https}:null});
+          if(!accountMode)return summarize(legacy.clubReadiness(),legacy.clubPilot,legacy.deviceCheck());
+          const {workspace,saved}=await learnerRecord(learner.id);
+          if(workspace)return summarize(workspace.clubReadiness(),workspace.clubPilot,workspace.deviceCheck());
+          return summarize(pilotReadiness(saved),period=>clubPilotSummary(saved,period),saved?.deviceCheck);
         }));
         const visible=accountMode?records.filter(learner=>accounts.active(learner.id,owner)):records;
-        return json(res,200,{learners:visible.filter(row=>row.summary).map(({id,name,summary})=>({id,name,...summary})),
-          sessions, selected, availableLearners:visible.map(({summary,...learner})=>learner),
+        return json(res,200,{learners:visible.filter(row=>row.summary).map(({id,name,summary,deviceCheck})=>({id,name,...summary,deviceCheck})),
+          sessions, selected, availableLearners:visible.map(({summary,previous,...learner})=>learner),
+          comparison:previous?{id:previous.id,title:previous.title,revision:previous.revision,
+            members:previous.learners.length,rows:visible.filter(row=>row.previous).map(({previous:row})=>{
+              const entry=row.observations.findLast(observation=>observation.second&&observation.second!=='unobserved');
+              return {observed:Boolean(entry),independent:entry?.second==='independent',
+                interventions:row.timeline.filter(event=>event.kind==='intervention').map(event=>event.blocker)};
+            })}:null,
           unboundLearners:relationships.filter(relation=>relation.status==='pending')
             .map(relation=>({id:relation.student,name:relation.studentName}))});
       }
@@ -523,16 +710,25 @@ export function createServer({ accountMode = false } = {}) {
         } else if (body.action==='logout') {
           if (!principal || req.headers['x-devlabs-account']!==principal.id) return json(res,409,{error:'会话已改变，请刷新页面。'});
           accounts.abandon(req);
-          res.setHeader('set-cookie','devlabs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+          res.setHeader('set-cookie','devlabs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(trial?'; Secure':''));
           return json(res,200,{ok:true});
         } else if (['register','login'].includes(body.action)) {
           if (principal && principal.role!=='guest') return json(res,409,{error:'请先退出当前账号。'});
+          if (body.importGuest===true && (principal?.role!=='guest' || req.headers['x-devlabs-account']!==principal.id)) {
+            return json(res,403,{error:'只能迁移当前匿名会话。'});
+          }
           accounts.throttle(body);
           next=body.action==='register' ? await accounts.add(body,'student') : await accounts.authenticate(body);
-          // Keep an anonymous project's records in its own workspace.
+          if (principal?.role==='guest' && body.importGuest===true) {
+            if (req.headers['x-devlabs-account']!==principal.id || next.role!=='student') {
+              return json(res,403,{error:'只能迁移当前匿名会话至学生账号。'});
+            }
+            const guest=await workspaceFor(principal);
+            await guest.importTo(path.join(BASE,'learners',next.id),principal.id);
+          }
           if (principal) accounts.abandon(req);
         } else return json(res,400,{error:'未知的账号操作。'});
-        accounts.newSession(res,next);
+        accounts.newSession(res,next,Boolean(trial));
         return json(res,200,{principal:next});
       }
 
@@ -543,11 +739,12 @@ export function createServer({ accountMode = false } = {}) {
         accounts.changeRelation(principal,await bodyOf(req));
         return json(res,200,accounts.list(principal));
       }
+      if (url.pathname==='/api/device-check'&&req.method==='POST') req.activePilot=await activePilotFor(principal);
 
       let owner=principal;
       if (principal.role==='teacher') {
         const learnerId=req.headers['x-devlabs-learner'];
-        const teacherAccess=req.method==='GET' && ['/api/state','/api/teaching'].includes(url.pathname)
+        const teacherAccess=req.method==='GET' && ['/api/state','/api/teaching','/api/project-evidence'].includes(url.pathname)
           || req.method==='POST' && ['/api/teaching','/api/club-feedback','/api/club-pilot'].includes(url.pathname);
         if (!teacherAccess || typeof learnerId!=='string' || !accounts.active(learnerId,principal.id)) {
           return json(res,403,{error:'只能查看和指导与你已绑定的学生。'});
@@ -563,7 +760,8 @@ export function createServer({ accountMode = false } = {}) {
     } catch(error) {
       return json(res,error.status || 400,{error:error.message?.slice(0,500) || '操作失败'});
     }
-  });
+  }
+  const server=trial?https.createServer(trial.tls,handleRequest):http.createServer(handleRequest);
   server.on('close',()=>accounts?.close());
   return server;
 }
@@ -580,8 +778,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } finally {accounts.close();}
   } else {
     const accountMode=process.env.DEVLABS_ACCOUNTS==='1';
-    if (!accountMode) await initialize();
-    const server=createServer({accountMode}), port=Number(process.env.PORT || 4317);
-    server.listen(port,'127.0.0.1',()=>console.log(`DevLabs：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
+    if (process.env.DEVLABS_TRIAL_ORIGIN) {
+      if (!accountMode) throw new Error('请先启用 DEVLABS_ACCOUNTS=1。');
+      if (!process.env.DEVLABS_TRIAL_KEY||!process.env.DEVLABS_TRIAL_CERT) {
+        throw new Error('请设置 DEVLABS_TRIAL_KEY 与 DEVLABS_TRIAL_CERT。');
+      }
+      const origin=trialOrigin(process.env.DEVLABS_TRIAL_ORIGIN);
+      const tls={key:await fs.readFile(process.env.DEVLABS_TRIAL_KEY),cert:await fs.readFile(process.env.DEVLABS_TRIAL_CERT)};
+      const docker=trialDockerCommand(command);
+      const image=await verifyTrialImage(docker);
+      const run=createTrialRunner({root:ROOT,command:docker,image});
+      const server=createServer({accountMode,trial:{origin,tls,run}});
+      server.listen(Number(origin.port||443),origin.hostname,()=>console.log('DevLabs 内网试教 '+origin.origin));
+    } else {
+      if (!accountMode) await initialize();
+      const server=createServer({accountMode}), port=Number(process.env.PORT || 4317);
+      server.listen(port,'127.0.0.1',()=>console.log(`DevLabs：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
+    }
   }
 }

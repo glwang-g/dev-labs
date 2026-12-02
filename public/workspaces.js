@@ -5,15 +5,30 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 // supply its allowed workspace here; the local switch grants no authorization.
 export const workspaces = {
   student: {title:'学生工作台', home:'club', pages:[
+    {id:'guide', label:'第一次使用', title:'学生入门'},
     {id:'club', label:'◈ 社团报名项目', title:'社团活动报名与候补'},
+    {id:'todo', label:'◇ 学习待办', title:'学习待办'},
+    {id:'project-evidence', title:'工程时间线', hidden:true},
+    {id:'inventory', label:'◈ 库存迁移任务', title:'库存预留与撤销'},
     {id:'route', label:'◇ S0–S2 学习路线', title:'JavaScript · S0–S2 完整路线'},
     {id:'evidence', label:'▤ 学习日志', title:'学习日志'},
     {id:'unit', label:'◇ 条件分支样板', title:'条件分支 · 训练与考核'},
-    {id:'learn', label:'◈ 体验路线', title:'订单服务 · 体验路线'}
+    {id:'learn', label:'◈ 体验路线', title:'订单服务 · 体验路线'},
+    {id:'device',title:'试教设备预检',hidden:true},
+    {id:'starter',title:'零基础练习区',hidden:true},
+    {id:'custom-student',title:'教师自编题',hidden:true},
+    {id:'inventory-repair',title:'工程故障排查',hidden:true},
+    {id:'inventory-retest',title:'库存延迟复测',hidden:true},
+    {id:'inventory-port',title:'库存跨栈迁移',hidden:true},
+    {id:'portfolio',title:'我的作品页',hidden:true}
   ]},
   teacher: {title:'教师工作台', home:'overview', pages:[
+    {id:'guide', label:'第一次使用', title:'教师指导'},
+    {id:'followups',label:'教师跟进队列',title:'教师跟进队列'},
+    {id:'custom-teacher',title:'自编题与共备',hidden:true},
     {id:'overview', label:'◈ 学习概览', title:'学习概览'},
     {id:'teaching', label:'◇ 学习详情', title:'学习详情与补练'},
+    {id:'project-evidence', label:'工程时间线', title:'工程时间线'},
     {id:'club-pilot', label:'◉ 社团试教复盘', title:'社团试教复盘'},
     {id:'evidence', label:'▤ 学习记录', title:'学习记录'},
     {id:'pilot', label:'◉ 试教记录', title:'试教记录'},

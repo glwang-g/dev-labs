@@ -7,6 +7,19 @@ import path from 'node:path';
 import {archiveAssessment,teachingReport} from '../lib/teaching-service.mjs';
 import {freshRoute,publicRoute} from '../lib/route-service.mjs';
 import {makeQuestion,unitConcepts,units} from '../lib/route-catalog.mjs';
+import {followupEntries} from '../lib/learning-extras.mjs';
+
+test('teacher followups only expose pending evaluations from training or ended assessments',()=>{
+ const pending={status:'pending',unitId:'values',concept:'状态变化',at:'2026-01-01T12:00:00Z'};
+ const state={route:{assessments:[{id:'ended'}]},teaching:{evaluations:[
+  {...pending,id:'training'}, {...pending,id:'archived',examId:'ended'},
+  {...pending,id:'active',examId:'unfinished'}, {...pending,id:'resolved',status:'resolved'}
+ ]}};
+ assert.deepEqual(followupEntries(state),['training','archived'].map(id=>({
+  kind:'evaluation-review',id,unitId:'values',label:pending.concept,at:pending.at
+ })));
+ assert.deepEqual(followupEntries(undefined),[]);
+});
 const solve=q=>{let answer;vm.runInNewContext(q.code,{console:{log:x=>answer=String(x)}},{timeout:100});return answer;};
 test('teacher observes a failed exam, assigns concept practice, reviews changes, and preserves independent outcomes and history',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-teaching-'));process.env.DEVLABS_DATA_DIR=dir;

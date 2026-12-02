@@ -1,0 +1,165 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {inspectPython} from '../lib/runtime-preflight.mjs';
+import {clubPilotSummary} from '../lib/club-pilot.mjs';
+import {portfolioItems} from '../lib/learning-extras.mjs';
+import {createInventoryPort,inventoryPortEvidence} from '../lib/inventory-port.mjs';
+
+const draft={
+  'policy.py':`def signature(lines):
+    return tuple(sorted((line["sku"], line["quantity"]) for line in lines))
+`,
+  'inventory.py':`from policy import signature
+
+class Inventory:
+    def __init__(self, initial):
+        self.stock = dict(initial)
+        self.reservations = {}
+
+    def reserve(self, order_id, lines):
+        normalized = signature(lines)
+        existing = self.reservations.get(order_id)
+        if existing:
+            return 201 if not existing[1] and existing[0] == normalized else 409
+        if any(self.stock.get(sku, 0) < quantity for sku, quantity in normalized):
+            return 409
+        for sku, quantity in normalized:
+            self.stock[sku] -= quantity
+        self.reservations[order_id] = (normalized, False)
+        return 201
+
+    def release(self, order_id):
+        if order_id not in self.reservations:
+            return 404
+        lines, released = self.reservations[order_id]
+        if not released:
+            for sku, quantity in lines:
+                self.stock[sku] += quantity
+            self.reservations[order_id] = (lines, True)
+        return 200
+
+    def snapshot(self):
+        return dict(self.stock)
+`
+};
+
+test('Python port compares real HTTP responses, catches an unseen state journey, and preserves both deliveries',async t=>{
+  const runtime=await inspectPython(async (bin,args,options)=>{
+    const result=spawnSync(bin,args,{...options,encoding:'utf8'});
+    return {code:result.status,output:result.stdout};
+  });
+  if (runtime.status!=='ready') return t.skip('Python 3.10+ is optional for the JavaScript curriculum');
+  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-port-test-')));
+  const sourceDirectory=path.join(root,'inventory-retest'),directory=path.join(root,'inventory-port');
+  const template=fileURLToPath(new URL('../templates/inventory-port',import.meta.url));
+  const inventoryTemplate=fileURLToPath(new URL('../templates/inventory-transfer',import.meta.url));
+  try {
+    process.env.DEVLABS_DATA_DIR=root;
+    const {command}=await import('../server.mjs');
+    const tool=fileURLToPath(new URL('../tools/inventory-retest.mjs',import.meta.url));
+    execFileSync(process.execPath,[tool,'prepare',sourceDirectory]);
+    const jsFile=path.join(sourceDirectory,'store.cjs');
+    const fixedJs=(await fs.readFile(jsFile,'utf8')).replace('        reservations.set(id, { lines: [], signature, released: true });\n','');
+    await fs.writeFile(jsFile,fixedJs);
+    const git=(cwd,...args)=>execFileSync('git',['-c','user.name=Test Learner','-c','user.email=test@devlabs.local',
+      '-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args],{cwd,encoding:'utf8'}).trim();
+    git(sourceDirectory,'commit','-qam','Fix retries');
+    const sourceCommit=git(sourceDirectory,'rev-parse','HEAD');
+    const state={inventoryRetest:{commit:sourceCommit}};
+    const run=createInventoryPort({directory,sourceDirectory,template,inventoryTemplate,command});
+    await assert.rejects(run({},{action:'open'}),/先完成网页库存复测/);
+    const opened=await run(state,{action:'open'});
+    const submit=(model,action,code,extra)=>run(state,{action,revision:model.revision,draft:code,...extra});
+    assert.equal(opened.sourceCommit,sourceCommit);
+    assert.deepEqual(Object.keys(opened.draft),['inventory.py','policy.py']);
+    const wrong={...draft,'inventory.py':draft['inventory.py']
+      .replace('self.reservations = {}','self.reservations = {}\n        self.failures = {}')
+      .replace('        existing =','        if self.failures.get(order_id) == normalized:\n            return 409\n        existing =')
+      .replace('return 409\n        for sku','self.failures[order_id] = normalized\n            return 409\n        for sku')};
+    const saved=await submit(opened,'save',wrong);
+    await assert.rejects(submit(opened,'save',draft),/其他页面更新/);
+    assert.deepEqual((await run(JSON.parse(JSON.stringify(state)),{action:'open'})).draft,wrong);
+    const sample=await submit(saved,'sample',wrong,{sampleId:'atomic'});
+    assert.equal(sample.latestSample.passed,true);
+    assert.equal(sample.commit,null);
+    assert.deepEqual(sample.latestSample.python,sample.latestSample.js);
+    const failed=await submit(sample,'check',wrong);
+    assert.equal(failed.attempts.at(-1).passed,false);
+    assert.deepEqual(failed.practice.map(item=>item.id),['atomic']);
+    assert.equal(failed.practice[0].steps[0].expected,undefined);
+    assert.doesNotMatch(JSON.stringify(failed),/"restock"|"clip"/);
+    assert.equal(clubPilotSummary(state).projectReview.port,null);
+    const practiced=await run(state,{action:'train',skill:'atomic',prediction:409});
+    assert.equal(practiced.trainingResult.actual,201);
+    assert.deepEqual(practiced.draft,wrong);
+    assert.equal(practiced.attempts.length,failed.attempts.length);
+    const invalid={...draft,'inventory.py':'def invalid statement\n'};
+    const unavailable=await submit(practiced,'sample',invalid,{sampleId:'atomic'});
+    assert.equal(unavailable.attempts.at(-1).diagnostics.python,'process-error');
+    assert.equal(unavailable.attempts.at(-1).checks[0].python,'unavailable');
+    assert.equal(unavailable.attempts.at(-1).checks[0].js,'passed');
+    assert.deepEqual(unavailable.debugRun.location,{file:'inventory.py',line:1});
+    const invalidAssessment=await submit(unavailable,'check',invalid);
+    assert.equal(invalidAssessment.debugRun,undefined);
+    assert.equal(invalidAssessment.attempts.at(-1).location,undefined);
+    const runtimeFailure={...draft,'inventory.py':draft['inventory.py'].replace('normalized = signature(lines)',
+      'raise ValueError("do not expose this traceback")')};
+    const runtimeSample=await submit(invalidAssessment,'sample',runtimeFailure,{sampleId:'atomic'});
+    assert.equal(runtimeSample.debugRun.location.file,'inventory.py');
+    assert.doesNotMatch(JSON.stringify(runtimeSample.debugRun),/do not expose this traceback|private\/var/);
+    const mixedOutput={...draft,'inventory.py':draft['inventory.py']+'\nprint("extra output")\n'};
+    const contaminated=await submit(runtimeSample,'sample',mixedOutput,{sampleId:'atomic'});
+    assert.equal(contaminated.attempts.at(-1).diagnostics.python,'invalid-trace');
+    const checked=await submit(contaminated,'check',draft);
+    assert.equal(checked.attempts.at(-1).diagnostics.python,null);
+    assert.equal(checked.attempts.at(-1).passed,true);
+    assert.equal(checked.commit,null);
+    const scenario={title:'同一编号重试',initial:{paper:4},steps:[
+      {operation:'reserve',order:'cart',goods:[{sku:'paper',quantity:5}],status:409},
+      {operation:'reserve',order:'cart',goods:[{sku:'paper',quantity:1}],status:201},
+      {operation:'stock',status:200,stock:{paper:3}}
+    ]};
+    await assert.rejects(run(state,{action:'case-save',scenario:{...scenario,steps:[
+      {operation:'release',order:'http://example.test',status:200}
+    ]}}),/接口格式/);
+    const savedCase=await run(state,{action:'case-save',scenario});
+    const {id:caseId,version}=savedCase.savedCases[0];
+    const customRun=await run(state,{action:'case-run',caseId,version,revision:checked.revision});
+    assert.equal(customRun.debugRun.passed,true);
+    assert.equal(customRun.debugRun.scenario.steps[2].prediction.body.paper,3);
+    const editedCase=await run(state,{action:'case-save',caseId,version,scenario:{...scenario,title:'重命名后的反例'}});
+    assert.equal(editedCase.savedCases[0].version,2);
+    await assert.rejects(run(state,{action:'case-save',caseId,version,scenario}),/版本已更新/);
+    const savedTrace=await run(state,{action:'debug-read',runId:customRun.debugRun.id});
+    assert.equal(savedTrace.run.scenario.title,'同一编号重试');
+    assert.notEqual(sample.debugRun.revision,contaminated.debugRun.revision);
+    assert.equal(editedCase.debugRuns.filter(entry=>entry.kind==='sample').length,4);
+    const archived=await run(state,{action:'case-archive',caseId,version:2,archived:true});
+    await assert.rejects(run(state,{action:'case-run',caseId,version:archived.savedCases[0].version,revision:checked.revision}),/未归档/);
+    const restored=await run(state,{action:'case-archive',caseId,version:3,archived:false});
+    const shipped=await submit(checked,'deliver',draft);
+    assert.equal(shipped.status,'completed');
+    assert.equal((await submit(checked,'deliver',draft)).commit,shipped.commit);
+    assert.equal(git(directory,'show',shipped.commit+':policy.py'),draft['policy.py'].trim());
+    assert.equal(git(sourceDirectory,'rev-parse','HEAD'),sourceCommit);
+    assert.equal(await fs.readFile(jsFile,'utf8'),fixedJs);
+    assert.equal(clubPilotSummary(state).projectReview.port.sourceCommit,sourceCommit);
+    assert.equal(portfolioItems(state).at(-1).commit,shipped.commit);
+    assert.equal(inventoryPortEvidence(state).training.length,1);
+    assert.doesNotMatch(JSON.stringify(inventoryPortEvidence(state)),/class Inventory/);
+    await fs.writeFile(path.join(directory,'inventory.py'),'invalid working tree');
+    await assert.rejects(run(state,{action:'case-rerun',caseId,version:4,commit:sourceCommit}),/已登记/);
+    const rerun=await run(state,{action:'case-rerun',caseId,version:restored.savedCases[0].version,commit:shipped.commit});
+    assert.equal(rerun.debugRun.passed,true);
+    assert.equal(rerun.debugRun.commit,shipped.commit);
+    assert.equal(await fs.readFile(path.join(directory,'inventory.py'),'utf8'),'invalid working tree');
+    const exported=await run(state,{action:'debug-export',runIds:[sample.debugRun.id,rerun.debugRun.id]});
+    assert.deepEqual(exported.records.map(entry=>entry.kind),['sample','rerun']);
+    assert.doesNotMatch(JSON.stringify(exported),/"restock"|"clip"|"class Inventory"/);
+  } finally { await fs.rm(root,{recursive:true,force:true}); }
+});

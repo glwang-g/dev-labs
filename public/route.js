@@ -210,7 +210,7 @@ export function bindRoute({assignmentId=null,labId=null}={}){
    if (!attached()) return;
    const saved = preservedFile ? preservedFile + ' 已在别处更新，原草稿已保存。' : '';
    draw([saved, data.feedback].filter(Boolean).join(' '));
-   if (action === 'debug-test') {
+   if (['debug-test','debug-library-run'].includes(action)) {
     const panel = host.querySelector('.debug-test-editor');
     if (panel) panel.open = true;
     host.querySelector('.trial-result')?.scrollIntoView({block:'nearest',behavior:'smooth'});

@@ -1,3 +1,9 @@
+import {guideMarkup,loadGuide,bindExtra} from './learning-extras.js';
+import {bindCustomTasks} from './custom-tasks.js';
+import {bindInventory} from './inventory-transfer.js';
+import {bindInventoryRetest} from './inventory-retest.js';
+import {bindInventoryPort} from './inventory-port.js';
+import {bindProjectEvidence} from './project-evidence.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
@@ -25,14 +31,24 @@ function savePreference(key, value) {
   try { deviceStore.setItem(key, value); }
   catch {}
 }
-let pendingLab=accountSession.principal?.role==='teacher' ? null : new URLSearchParams(location.search).get('lab');
-let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') : pendingLab?'student':workspaceFor(readPreference('devlabs-workspace'));
+const teacherPage = new URLSearchParams(location.search);
+const requestedView=teacherPage.get('view');
+const studentBookmarks=['todo','starter','portfolio','inventory-retest','inventory-port','project-evidence'];
+const studentBookmark=!accountSession.trial&&studentBookmarks.includes(requestedView)&&teacherPage.get('workspace')!=='teacher';
+let pendingLab=accountSession.trial||accountSession.principal?.role==='teacher' ? null : teacherPage.get('lab');
+let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') :
+  pendingLab||studentBookmark?'student':workspaceFor(teacherPage.get('workspace')||readPreference('devlabs-workspace'));
 const workspaceViews = {student:pendingLab?'route':'club', teacher:'overview'};
 let viewController, navigating = false, pendingTeacherAssignment=null;
-let teacherUnit=readPreference('devlabs-teacher-unit')||'values';
+let teacherUnit=teacherPage.get('unit')||readPreference('devlabs-teacher-unit')||'values';
 const workspaceDrafts = new Map();
 let clubFeedbackDraft = { note: '', requestId: null };
-let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : workspace === 'teacher' && new URLSearchParams(location.search).get('view') === 'club-pilot' ? 'club-pilot' : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
+const extensionViews=['device','starter','followups','portfolio','custom-teacher','custom-student'];
+const directViews=workspace==='teacher'?['club-pilot','teaching','guide','followups','custom-teacher',
+  ...(!accountSession.trial?['project-evidence']:[])]:['device','guide',...(studentBookmark?studentBookmarks:[])];
+let focusPilot=false;
+let pendingClubTarget=null;
+let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : directViews.includes(requestedView) ? requestedView : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
 const editableProjectFiles = ['store.cjs', 'app.cjs', 'README.md'];
@@ -112,9 +128,33 @@ async function refresh() {
   for (const [file, draft] of dirtyFiles) if (draft.content === data.project[file]) dirtyFiles.delete(file);
   if (dirtyFiles.size !== before) backupProjectDrafts();
 }
+function retestTodo(retest) {
+  if (workspace==='student' && retest?.followup && !retest.followup.passedAt) {
+    const link=view==='club'?'<a href="#club-followup">查看复查</a>':'<button data-todo-club="club-followup">查看复查</button>';
+    return `<aside class="callout">待办 · 补练后独立复查 ${link}</aside>`;
+  }
+  if (workspace!=='student' || !retest || retest.passedAt) return '';
+  const when=retest.available?(retest.code===undefined?'已开放':'进行中'):
+    '开放于 '+new Date(retest.dueAt).toLocaleString('zh-CN');
+  const link=view==='club'?'<a href="#club-retest">查看复测</a>':'<button data-todo-club="club-retest">查看复测</button>';
+  return `<aside class="callout">待办 · 社团延迟复测 · ${esc(when)} ${link}</aside>`;
+}
+function inventoryRetestTodo(retest) {
+  if (!retest) return '';
+  const labels={unknown:'尚无可确认的交付日期',available:'已开放',started:'进行中',completed:'已交付'};
+  const status=retest.status==='scheduled'?'开放于 '+new Date(retest.dueAt).toLocaleString('zh-CN'):labels[retest.status];
+  const actions={available:'开始库存复测',started:'继续库存复测',completed:'回看库存复测'};
+  return `<aside class="callout">库存延迟复测 · ${esc(status)}
+    ${actions[retest.status]?`<button data-view="inventory-retest">${actions[retest.status]}</button>`:''}
+    ${retest.pendingReviews?`<a href="/?view=inventory-retest&commit=${encodeURIComponent(retest.pendingReviewCommit)}#inventory-delivery-review">查看 ${retest.pendingReviews} 条待处理审阅</a>`:''}</aside>`;
+}
 function layout(content) {
-  const config = workspaces[workspace], pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching','club-pilot'].includes(x.id)):config.pages, page = config.pages.find(p=>p.id===view);
-  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机单学员 · JavaScript 路线<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
+  const config=workspaces[workspace];
+  const pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching','club-pilot','guide','followups'].includes(x.id)||
+    x.id==='project-evidence'&&!accountSession.trial):
+    accountSession.trial?config.pages.filter(x=>['club','guide'].includes(x.id)):config.pages.filter(x=>!x.hidden);
+  const page=config.pages.find(p=>p.id===view);
+  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机单学员 · JavaScript 路线<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
 }
 function rememberWorkspaceDraft() {
   if (!['pilot','review'].includes(view)) return;
@@ -131,6 +171,7 @@ async function navigateWorkspace(nextWorkspace, nextView) {
   if(running||navigating) return;
   nextWorkspace=workspaceFor(nextWorkspace);
   nextView=workspacePage(nextWorkspace,nextView||workspaceViews[nextWorkspace]);
+  if (accountSession.trial&&nextWorkspace==='student'&&!['club','guide','device'].includes(nextView)) return;
   if(nextWorkspace===workspace&&nextView===view) return;
   navigating=true;
   try {
@@ -139,7 +180,22 @@ async function navigateWorkspace(nextWorkspace, nextView) {
     await action(async()=>{
       await refresh();
       workspaceViews[workspace]=view;
-      workspace=nextWorkspace;view=nextView;if(!accountSession.learnerId&&(workspace==='teacher'||view==='club'))history.replaceState(null,'',location.pathname);workspaceViews[workspace]=view;
+      workspace=nextWorkspace;view=nextView;
+      if (!accountSession.learnerId) {
+        const bookmark=workspace==='student'&&studentBookmarks.includes(view);
+        if (bookmark||studentBookmarks.includes(new URLSearchParams(location.search).get('view'))||workspace==='teacher'||view==='club') {
+          history.replaceState(null,'',location.pathname+(bookmark?'?view='+view:
+            view==='project-evidence'?'?view=project-evidence&workspace=teacher':''));
+        }
+      } else {
+        const url=new URL(location.href);
+        if (view==='project-evidence'||url.searchParams.get('view')==='project-evidence') {
+          url.searchParams.delete('event');
+          url.searchParams.set('view',view);
+          history.replaceState(null,'',url);
+        }
+      }
+      workspaceViews[workspace]=view;
       savePreference('devlabs-workspace',workspace);
       if (leaving?.message) toast(leaving.message);
     });
@@ -324,6 +380,52 @@ function renderUnitLog() {
   const unit=data.state.branchUnit;if(!unit)return '';
   return `<section class="panel"><div class="panel-head">条件分支能力单元<span class="muted">训练与考核分别记录</span></div><div class="below-body"><p>训练覆盖 ${unit.covered}/${unit.total} · ${unit.masteredAt?'本单元考核通过':'尚未通过本单元考核'}</p>${unit.exams.map(e=>`<p>独立考核：${!e.finished?'进行中 '+e.index+'/'+e.total:e.passed?'通过':'未通过，需要补练'} · ${esc(e.at)}</p>`).join('')}${unit.history.slice(-20).reverse().map(h=>`<p>${esc(h.skill)} · ${h.kind==='hint'?'使用提示':h.kind==='exam-answer'?'考核作答已记录':h.passed?'训练通过':'训练待补练'} · ${esc(h.at)}</p>`).join('')}</div></section><br>`;
 }
+function todo() {
+  const {route,teaching,clubProject,inventoryRetest,projectJourney,projectNext}=data.state;
+  const exam=route?.exam;
+  const pendingExam=exam&&!exam.finished;
+  const started=(route?.labs||[]).filter(lab=>lab.inProgress);
+  const currentLab=route?.lab?.id;
+  const unitLabels=new Map(route?.units.map(unit=>[unit.id,`${unit.stage} · ${unit.title}`]));
+  started.sort((a,b)=>Number(b.id===currentLab)-Number(a.id===currentLab));
+  const assignments=(teaching?.assignments||[]).filter(item=>item.status!=='completed');
+  const projectLabels={completed:'已交付',started:'进行中',available:'可以开始',locked:'待开放',scheduled:'等待复测日',unknown:'交付日期待确认'};
+  const projectActions={completed:'回看',started:'继续',available:'开始'};
+  return `<div class="intro"><div><h1>学习待办</h1></div></div>
+    <nav class="actions learning-anchors" aria-label="待办分类">
+      <a href="#todo-study">学习现场（${started.length+Number(Boolean(pendingExam))}）</a>
+      <a href="#todo-assignments">指定补练（${assignments.length}）</a>
+      <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
+    </nav>
+    <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
+      ${pendingExam?`<p>${exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
+        <button data-view="route">${exam.paused?'前往恢复考核':'继续考核'}</button>
+        ${!exam.paused&&started.length?'<p class="muted">完成考核或保存并离开后，可以继续其他 Lab。</p>':''}`:''}
+      ${started.length?`<ul class="learning-list">${started.map(lab=>`<li><div><strong>${esc(lab.title)}</strong><p class="muted">${esc(unitLabels.get(lab.unitId))}${lab.id===currentLab?' · 当前 Lab':''}</p></div><button data-todo-lab="${esc(lab.id)}"
+        ${pendingExam&&!exam.paused?'disabled':''}>继续 Lab</button></li>`).join('')}</ul>`:'<p>暂无进行中的 Lab。</p>'}
+    </section>
+    <section id="todo-assignments" class="panel below-body teaching-section"><h2>指定补练与教师追问</h2>
+      ${studentFeedbackMarkup({...teaching,assignments,observations:[]},Boolean(pendingExam&&!exam.paused))||'<p>暂无指定补练。</p>'}
+    </section>
+    <section id="todo-retest" class="panel below-body teaching-section"><h2>延迟复测</h2>
+      ${retestTodo(clubProject?.challenge?.retest)||(clubProject?.challenge?.retest?.passedAt?'<p>社团延迟复测已通过。</p>':'<p>暂无已安排的社团复测。</p>')}
+      ${inventoryRetestTodo(inventoryRetest)}
+    </section>
+    <section id="todo-projects" class="panel below-body teaching-section club-body"><h2>工程路线</h2>
+      ${projectNext?`<aside class="callout">${projectNext.status==='scheduled'?
+        `下一场复测 · ${esc(projectNext.title)} · ${esc(new Date(projectNext.dueAt).toLocaleString('zh-CN'))}`:
+        `<button data-view="${esc(projectNext.id)}">${projectActions[projectNext.status]}${esc(projectNext.title)}</button>`}</aside>`:''}
+      <ul class="learning-list">${(projectJourney||[]).map(item=>`<li><div>
+        <strong>${esc(item.title)}</strong><p>${esc(projectLabels[item.status])}
+          ${item.commit?` · <code>${esc(item.commit.slice(0,12))}</code>`:''}</p>
+        ${item.status==='locked'?`<p class="muted">${esc(item.requirement)}</p>`:''}
+        ${item.status==='scheduled'?`<p class="muted">开放于 ${esc(new Date(item.dueAt).toLocaleString('zh-CN'))}</p>`:''}</div>
+        ${projectActions[item.status]?`<button data-view="${esc(item.id)}" aria-label="${projectActions[item.status]}${esc(item.title)}">${projectActions[item.status]}</button>`:''}
+      </li>`).join('')}</ul>
+      <div class="actions"><button data-view="project-evidence">查看工程时间线</button>
+        ${projectJourney?.some(item=>item.commit)?'<button data-view="portfolio">查看已交付作品</button>':''}</div>
+    </section>`;
+}
 function evidence() {
   const attempts = [...data.state.attempts].reverse();
   return `<div class="intro"><div><div class="eyebrow">${workspace==='teacher'?'LEARNING RECORDS':'YOUR LEARNING JOURNAL'}</div><h1>${workspace==='teacher'?'查看学习过程与考核表现。':'回看每一次尝试与进步。'}</h1><p>每次运行、提示使用和提交解释分别记录。</p></div><a class="button-link" href="/api/export" download>导出学习日志 JSON ↓</a></div><div class="callout amber">这里记录的是本机练习行为。测试通过不等于理解，关闭平台 AI 也不能证明没有使用外部帮助。记录按题型区分基础练习、简短检查和解释提交，基础练习不要求逐题解释。</div><br>${workspace==='student'?studentFeedbackMarkup(data.state.teaching,Boolean(data.state.route?.exam&&!data.state.route.exam.finished&&!data.state.route.exam.paused)):'<div class="actions"><button data-view="teaching">查看完整路线作答与教师跟进</button></div><br>'}${renderRouteLog()}${renderUnitLog()}<section class="panel table-wrap">${attempts.length ? `<table class="evidence-table"><thead><tr><th>任务 / 时间</th><th>结果</th><th>帮助</th><th>理解证据</th></tr></thead><tbody>${attempts.map(a => { const t = data.tasks.find(t => t.id === a.id), review = data.state.reviews[a.attemptId]; return `<tr><td><strong>${esc(t.title)}</strong><br><span class="muted">${new Date(a.at).toLocaleString('zh-CN')}</span><br><span class="muted">${a.sourceHash.slice(0, 12)}</span></td><td><span class="${a.passed ? 'passed' : 'failed'}">${a.passed ? '测试通过' : '待修复'}</span><br>${a.submitted ? '已提交' : '练习运行'}${a.retest ? ' · 延迟复测' : ''}</td><td>提示 ${a.hintsUsed} · AI ${a.aiUses}<br>${a.independent ? '独立任务，待核实' : '辅助训练'}</td><td>${esc(a.completion?.mode === 'direct' ? '基础练习，无需逐题解释' : a.completion?.mode === 'check' ? '简短检查：' + (a.completion.checkPassed === true ? '正确' : a.completion.checkPassed === false ? '待重新判断' : '尚未确认') + (a.completion.checkAnswer ? ' · ' + (t.completion?.choices?.find(c => c.id === a.completion.checkAnswer)?.text || a.completion.checkAnswer) : '') : a.explanation || '尚未填写解释')}<br><span class="muted">${a.review === 'not-required' ? '本题无需逐题人工复核' : review ? review.verdict === 'confirmed' ? '人工已记录理解证据' : '人工建议继续补练' : '解释尚未复核'}</span></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">还没有运行记录。从 S0 的第一笔订单开始。</div>'}</section>`;
@@ -338,7 +440,7 @@ function review() {
 function render() {
   viewController?.dispose();viewController=null;
   view=workspacePage(workspace,view);
-  $('#app').innerHTML = layout(view === 'club' ? '<div id="club-root"></div>' : view === 'club-pilot' ? clubPilotMarkup() : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
+  $('#app').innerHTML = layout(view === 'guide' ? guideMarkup(workspace) : extensionViews.includes(view) ? '<div id="learning-extra"><p role="status">正在打开…</p></div>' : view === 'club' ? '<div id="club-root"></div>' : view === 'club-pilot' ? clubPilotMarkup() : view === 'teaching' ? teachingMarkup() : view === 'overview' ? teacherOverview(data) : view === 'route' ? routeMarkup() : view === 'unit' ? unitMarkup() : view === 'learn' ? learn() : view==='inventory-retest' ? '<div id="inventory-retest-root"><p role="status">正在打开库存复测…</p></div>' : view==='inventory-port' ? '<div id="inventory-port-root"><p role="status">正在打开跨栈迁移…</p></div>' : view==='project-evidence' ? '<div id="project-evidence-root"><p role="status">正在读取工程时间线…</p></div>' : ['inventory','inventory-repair'].includes(view) ? '<div id="inventory-root"><p role="status">正在打开库存练习…</p></div>' : view === 'todo' ? todo() : view === 'evidence' ? evidence() : view === 'pilot' ? pilot() : review());
   bind();
   restoreWorkspaceDraft();
   if (running) document.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -370,6 +472,12 @@ function bind() {
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => navigateWorkspace(workspace,b.dataset.view));
   document.querySelectorAll('[data-teaching-unit]').forEach(b=>b.onclick=()=>{teacherUnit=b.dataset.teachingUnit;navigateWorkspace('teacher','teaching');});
   document.querySelectorAll('[data-teacher-practice]').forEach(b=>b.onclick=()=>{pendingTeacherAssignment=b.dataset.teacherPractice;navigateWorkspace('student','route');});
+  document.querySelectorAll('[data-todo-lab]').forEach(b=>b.onclick=()=>{pendingLab=b.dataset.todoLab;navigateWorkspace('student','route');});
+  document.querySelectorAll('[data-todo-club]').forEach(b=>b.onclick=async()=>{
+    pendingClubTarget=b.dataset.todoClub;
+    await navigateWorkspace('student','club');
+    if(view!=='club')pendingClubTarget=null;
+  });
   document.querySelectorAll('[data-workspace-switch]').forEach(b=>b.onclick=()=>navigateWorkspace(b.dataset.workspaceSwitch));
   document.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => switchTask(data.tasks.find(t => t.stage === b.dataset.stage && !submitted(t).length)?.id || data.tasks.find(t => t.stage === b.dataset.stage).id));
   document.querySelectorAll('[data-task]').forEach(b => b.onclick = () => switchTask(b.dataset.task));
@@ -405,8 +513,22 @@ function bind() {
       });
     };
   }
-  if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route')});return;}
-  if(view==='club-pilot'){viewController=bindClubPilot();return;}
+  if(view==='guide'){loadGuide(workspace);return;}
+  if(['custom-teacher','custom-student'].includes(view)){viewController=bindCustomTasks(view==='custom-teacher');return;}
+  if(extensionViews.includes(view)){viewController=bindExtra(view,{deviceStore,onNavigate:(next,id)=>{if(id)teacherUnit=id;focusPilot=next==='club-pilot';navigateWorkspace(workspace,next);}});return;}
+  if(['inventory','inventory-repair'].includes(view)){viewController=bindInventory({post,deviceStore,repair:view==='inventory-repair'});return;}
+  if(view==='inventory-retest'){viewController=bindInventoryRetest({post,deviceStore,projectPath:data.projectPath});return;}
+  if(view==='inventory-port'){viewController=bindInventoryPort({post,deviceStore,projectPath:data.projectPath});return;}
+  if(view==='project-evidence'){viewController=bindProjectEvidence({teacher:workspace==='teacher'});return;}
+  if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route'),
+    onRetest:retest=>{
+      $('#retest-todo').innerHTML=retestTodo(retest);
+      if (!pendingClubTarget) return;
+      const target=document.getElementById(pendingClubTarget);
+      pendingClubTarget=null;
+      if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'start'});}
+    }});return;}
+  if(view==='club-pilot'){viewController=bindClubPilot({unscoped:focusPilot||teacherPage.get('scope')==='all',focusLearner:teacherPage.get('scope')==='all'?accountSession.learnerId:undefined,onReview:unitId=>{teacherUnit=unitId;navigateWorkspace('teacher','teaching');}});return;}
   if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;savePreference('devlabs-teacher-unit',id);}});return;}
   if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}
   if(view==='unit'){bindUnit();return;}

@@ -49,15 +49,18 @@ function render(session, principal, teacher, relationships) {
         ${register?'<label>显示名<input class="text-field" name="name" required maxlength="60" autocomplete="name"></label>':''}
         <label>邮箱<input class="text-field" name="email" type="email" required maxlength="254" autocomplete="email"></label>
         <label>密码<input class="text-field" name="password" type="password" required minlength="10" maxlength="128" autocomplete="${register?'new-password':'current-password'}"></label>
+        ${principal?.role==='guest'?'<p id="guest-preview" role="status">正在读取匿名练习…</p><label><input type="checkbox" disabled name="importGuest"> 迁移当前匿名练习至空白学生工作区</label>':''}
         <button class="primary">${register?'注册并登录':'登录'}</button>
       </form>
       <div class="actions"><a href="/?account=1${register?'':'&mode=register'}">${register?'已有账号，去登录':'注册学生账号'}</a>
+      <a href="/?account=1&device=1">试教设备预检</a>
       ${principal ? '<a href="/">继续匿名体验</a>' : '<button data-session="guest">匿名体验</button>'}</div>
-      <p>匿名也可以练习。注册登录后可以选择导师，账号练习从自己的新工作区开始。</p></section>`
+      <p>匿名也可以练习。注册登录后可以选择导师。</p></section>`
     : `<section class="panel below-body"><p>${esc(principal.name)} · ${teacher?'教师':'学生'}</p>
       ${teacher?'':'<a href="/">进入学生工作台</a>'} <button data-session="logout">退出登录</button></section>
       <section class="panel below-body"><h2>${teacher?'已绑定的学生':'我的老师'}</h2>
       ${teacher && active.length ? `<a class="button-link" href="/?learner=${encodeURIComponent(active[0].student)}&view=club-pilot">打开社团试教复盘</a>` : ''}
+      ${teacher && active.length ? `<a href="/?learner=${encodeURIComponent(active[0].student)}&view=followups">教师跟进队列</a>` : ''}
       ${active.length ? active.map(relation=>`<p>${esc(teacher?relation.studentName:relation.teacherName)}
       ${teacher?` <a href="/?learner=${encodeURIComponent(relation.student)}">进入学生记录</a>`:''}
       <button data-relation="end" data-id="${esc(relation.id)}">解除绑定</button></p>`).join('') : '<p>暂无绑定。</p>'}
@@ -71,6 +74,24 @@ function render(session, principal, teacher, relationships) {
           ${relation.sender!==principal.id?`<button data-relation="accept" data-id="${esc(relation.id)}">确认绑定</button>`:''}
           <button data-relation="decline" data-id="${esc(relation.id)}">${relation.sender===principal.id?'撤回':'拒绝'}</button></p>`).join('') : '<p>当前没有待确认申请。</p>'}</section>`}
   </main>`;
+  if (query.has('device')) {
+    const status=document.createElement('p');
+    status.setAttribute('role','status');
+    app.querySelector('h1').after(status);
+    request('/api/device-check').then(check=>{
+      status.textContent=(check.https?'HTTPS 已连接。':'当前为本机连接。')+
+        (check.loggedIn?'请进入学生工作台确认场次。':'请先登录学生账号，再确认师生绑定和场次。');
+    }).catch(error=>{status.textContent=error.message;});
+  }
+  const preview=app.querySelector('#guest-preview');
+  if (preview) request('/api/guest-preview').then(data=>{
+    preview.textContent='匿名练习有 '+data.attempts+' 次作答'+
+      (data.clubStep===null?'':' · 社团项目进度 '+data.clubStep+'/3')+
+      (data.hasClubRepository?' · 有社团 Git 仓库':'')+
+      (data.hasOrderRepository?' · 有订单 Git 仓库':'')+(data.hasInventoryRepository?' · 有库存 Git 仓库':'')+
+      (data.hasRoute?' · 有路线草稿或进度':'');
+    app.querySelector('[name=importGuest]').disabled=false;
+  }).catch(error=>{preview.textContent=error.message;});
   async function perform(url, body, destination) {
     const controls=[...app.querySelectorAll('button')];
     controls.forEach(button=>button.disabled=true);
@@ -85,7 +106,8 @@ function render(session, principal, teacher, relationships) {
   }
   document.querySelector('#account-auth')?.addEventListener('submit',event=>{
     event.preventDefault();
-    perform('/api/session',{...Object.fromEntries(new FormData(event.currentTarget)),action:register?'register':'login'},'/');
+    const {importGuest,...credentials}=Object.fromEntries(new FormData(event.currentTarget));
+    perform('/api/session',{...credentials,importGuest:importGuest==='on',action:register?'register':'login'},'/');
   });
   document.querySelector('#account-request')?.addEventListener('submit',event=>{
     event.preventDefault();

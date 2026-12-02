@@ -300,11 +300,19 @@ public/learning-machine.js 定义学习状态与合法转换，并用于服务�
 
 ```sh
 node tools/workspace-copy.mjs backup /path/to/data /path/to/new-backup
-node tools/workspace-copy.mjs restore /path/to/new-backup /path/to/new-data
+node tools/workspace-copy.mjs verify /path/to/new-backup
+node tools/workspace-copy.mjs inspect /path/to/new-backup
+node tools/workspace-copy.mjs preview /path/to/new-backup /path/to/new-data
+node tools/workspace-copy.mjs restore /path/to/new-backup /path/to/new-data --json
+node tools/workspace-copy.mjs ready /path/to/new-data
 DEVLABS_DATA_DIR=/path/to/new-data npm start
 ```
 
 账号模式备份整个数据目录时包括账号库，恢复后用相同的账号模式启动。备份和恢复目标必须是尚不存在的目录。保管好备份中的个人记录和账号数据。
+
+新备份包含文件、空目录和 SHA-256 清单。`verify` 列出缺失、新增或内容变化的路径；`inspect` 识别单学员、账号和匿名工作区，并检查账号库、学习记录和已登记的 Git 提交。`preview` 检查目标并预览范围。`restore` 先核对源备份，复制后再次核对目标；旧备份按复制前的文件快照比对。`--json` 输出可留档报告。
+
+用 `compare 备份一 备份二` 查看两个备份的文件变化和工作区范围。`ready` 检查恢复目录、Node.js 和 Git，并报告 Python 环境。混合备份可显式运行 `ready 目录 single` 或 `ready 目录 accounts`。启动检查仅检查当前目录与本机依赖，实际启动仍使用对应模式和服务配置。
 
 ## 本机账号试教
 

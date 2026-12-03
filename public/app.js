@@ -34,7 +34,7 @@ function savePreference(key, value) {
 }
 const teacherPage = new URLSearchParams(location.search);
 const requestedView=teacherPage.get('view');
-const studentBookmarks=['todo','starter','portfolio','inventory-retest','inventory-port','project-evidence'];
+const studentBookmarks=['todo','route','starter','portfolio','inventory-retest','inventory-port','project-evidence'];
 const studentBookmark=!accountSession.trial&&studentBookmarks.includes(requestedView)&&teacherPage.get('workspace')!=='teacher';
 let pendingLab=accountSession.trial||accountSession.principal?.role==='teacher' ? null : teacherPage.get('lab');
 let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') :
@@ -406,6 +406,7 @@ function todo() {
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
+        ${exam.draftSaved?'<p class="muted">当前题有已同步的未提交草稿。</p>':''}
         <button data-view="route">${exam.paused?'前往恢复考核':'继续考核'}</button>
         ${!exam.paused&&started.length?'<p class="muted">完成考核或保存并离开后，可以继续其他 Lab。</p>':''}`:''}
       ${started.length?`<ul class="learning-list">${started.map(lab=>`<li><div><strong>${esc(lab.title)}</strong><p class="muted">${esc(unitLabels.get(lab.unitId))}${lab.id===currentLab?' · 当前 Lab':''}</p></div><button data-todo-lab="${esc(lab.id)}"

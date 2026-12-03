@@ -82,6 +82,7 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     assert.ok(view.state.clubProject.signupPassedAt);
     assert.equal(view.project,undefined);
     await t1('teaching?unitId=values',null,200,a.id);
+    await t1('route',{action:'exam-draft-read',examId:'example',questionId:'example'},403,a.id);
     await t1('state',null,403,b.id);
     await t2('state',null,403,a.id);
     await t2('project-evidence',null,403,a.id);

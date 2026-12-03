@@ -115,7 +115,10 @@ test('order launch Labs preserve worktree drafts and verify the submitted config
   const retention=read(run('retest',instance));
   assert.equal(retention.mode,'retention');
   assert.ok(retention.checks.some(item=>item.rule==='explicit-recovery'&&item.passed));
-  assert.deepEqual(read(run('evidence',root)).records.map(item=>item.mode),['assessment','retention']);
+  const {records}=read(run('evidence',root));
+  assert.deepEqual(records.filter(item=>item.mode==='training').map(({lab,passed})=>[lab,passed]),
+   [['config',false],['diagnose',true],['instances',true]]);
+  assert.deepEqual(records.filter(item=>item.mode!=='training').map(item=>item.mode),['assessment','retention']);
   const delivered=read(run('deliver',instance));
   assert.equal(delivered.commit,saved.commit);
   assert.equal(delivered.assessment,assessment.id);

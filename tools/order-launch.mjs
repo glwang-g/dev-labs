@@ -28,8 +28,7 @@ try {
  }else if(action==='save'){
   console.log(JSON.stringify(await saveLaunchDraft(directory),null,2));
  }else if(['verify','assess','retest'].includes(action)){
-  const result=action==='verify'?await verifyLaunchLab(directory):
-   await runLaunchAssessment(directory,action==='assess'?'assessment':'retention');
+  const result=await runLaunchAssessment(directory,{verify:'training',assess:'assessment',retest:'retention'}[action]);
   console.log(JSON.stringify(result,null,2));
   if(!result.passed)process.exitCode=1;
  }else if(action==='practice'){

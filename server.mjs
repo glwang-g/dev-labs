@@ -25,6 +25,7 @@ import {orderTraceEvidence} from './lib/order-trace-evidence.mjs';
 import {orderTraceWorkspace} from './lib/order-trace-workspace.mjs';
 import {orderWriteEvidence} from './lib/order-write-evidence.mjs';
 import {orderWriteWorkspace} from './lib/order-write-workspace.mjs';
+import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -210,7 +211,22 @@ async function handle(req, res, url, principal) {
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
       if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
       const practiceTrack=Object.hasOwn(practiceTracks,url.pathname)?practiceTracks[url.pathname]:null;
-      if (req.method==='GET'&&practiceTrack) return json(res,200,await practiceProgress(practiceTrack));
+      if (req.method==='GET'&&url.pathname==='/api/practice-journey'){
+        const items=await collectPracticeJourney(track=>practiceProgress(practiceTracks['/api/'+track]));
+        if(url.searchParams.get('export')==='1'){
+          const snapshot=items.map(({next,...track})=>{
+            const {command,...action}=next;
+            return {...track,next:action};
+          });
+          return json(res,200,{version:1,items:snapshot});
+        }
+        return json(res,200,{items});
+      }
+      if (req.method==='GET'&&practiceTrack){
+        const progress=await practiceProgress(practiceTrack);
+        return json(res,200,url.searchParams.get('journey')==='1'?
+          {...progress,journey:practiceJourney(url.pathname.slice('/api/'.length),progress)}:progress);
+      }
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});

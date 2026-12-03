@@ -416,9 +416,7 @@ function todo() {
       <a href="#todo-study">学习现场（${started.length+Number(Boolean(pendingExam))}）</a>
       <a href="#todo-assignments">指定补练（${assignments.length}）</a>
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
-      <a href="#todo-order-launch">启动配置</a><a href="#todo-order-api">API 兼容迁移</a><a href="#todo-order-file">文件迁移</a>
-      <a href="#todo-order-trace">请求诊断</a>
-      <a href="#todo-order-write">订单写入</a>
+      <a href="#todo-practice-journey">工程练习续学</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
@@ -458,6 +456,11 @@ function todo() {
         <button data-download-project-progress>下载工程进度 JSON</button>
         ${projectJourney?.some(item=>item.commit)?'<button data-view="portfolio">查看已交付作品</button>':''}</div>
     </section>
+    <section id="todo-practice-journey" class="panel below-body teaching-section club-body">
+      <h2>工程练习续学</h2><p data-practice-status role="status">正在读取练习进度…</p>
+      <ul class="learning-list" data-practice-overview></ul>
+      <button data-practice-export>下载续学进度 JSON</button>
+    </section>
     <section id="todo-order-launch" class="panel below-body teaching-section club-body">
       <h2>订单服务启动配置</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
@@ -479,7 +482,49 @@ function todo() {
       <div data-launch-content></div>
     </section>`;
 }
-function bindPracticeTrack(launch,track,firstLab) {
+const practiceActionText={
+  locked:'完成 S2 阶段考核后开放',prepare:'创建练习仓库',lab:'继续 Lab',practice:'查看匹配补练',
+  assess:'保存最后一个 Lab 后运行独立验收',deliver:'登记已验收的 Git 提交',retest:'开始延迟复测',
+  scheduled:'等待延迟复测',complete:'已交付并通过延迟复测',error:'暂时无法读取此练习'
+};
+function practiceActionLabel({next,labs=[]}) {
+  const lab=labs.find(item=>item.id===next.lab);
+  const title=practiceActionText[next.id];
+  if(next.id==='scheduled'&&next.dueAt)return title+' · '+projectDueText(next.dueAt,'scheduled');
+  return lab?title+' · '+lab.title:title;
+}
+function bindPracticeOverview(section) {
+  const status=section.querySelector('[data-practice-status]');
+  const list=section.querySelector('[data-practice-overview]');
+  const download=section.querySelector('[data-practice-export]');
+  let version=0;
+  const refresh=async()=>{
+    const requestVersion=++version;
+    try{
+      const {items}=await request('/api/practice-journey');
+      if(!section.isConnected||requestVersion!==version)return;
+      list.innerHTML=items.map(item=>`<li><div><a href="#todo-${esc(item.track)}">${esc(item.title)}</a>
+        <p class="muted">${esc(practiceActionLabel(item))}</p></div></li>`).join('');
+      status.textContent='';
+      status.hidden=true;
+    }catch(error){
+      if(section.isConnected&&requestVersion===version){status.hidden=false;status.textContent=error.message;}
+    }
+  };
+  download.onclick=async()=>{
+    try{
+      const snapshot=await request('/api/practice-journey?export=1');
+      if(!section.isConnected)return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)+'\n'],{type:'application/json'}));
+      const link=document.createElement('a');
+      link.href=url;link.download='devlabs-practice-journey.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error){if(section.isConnected)toast(error.message);}
+  };
+  refresh();
+  return refresh;
+}
+function bindPracticeTrack(launch,track,refreshOverview) {
   const launchStatus=launch.querySelector('[data-launch-status]');
   const launchContent=launch.querySelector('[data-launch-content]');
   const launchLabels={locked:'完成 S2 阶段考核后开放。',available:'可以创建独立练习仓库。',
@@ -491,23 +536,29 @@ function bindPracticeTrack(launch,track,firstLab) {
     parent.append(element);
     return element;
   }
-  async function loadLaunch(prepare=false){
+  async function loadLaunch(prepare=false,refresh=false){
     if(!launch.isConnected)return;
     launchStatus.textContent='正在读取练习进度…';
     const buttons=[...launchContent.querySelectorAll('button')];
     buttons.forEach(button=>button.disabled=true);
     try{
-      const progress=await request('/api/'+track,prepare?{action:'prepare'}:undefined);
+      if(prepare)await request('/api/'+track,{action:'prepare'});
+      const progress=await request('/api/'+track+'?journey=1');
       if(!launch.isConnected)return;
       launchStatus.textContent=launchLabels[progress.status];
       launchContent.replaceChildren();
-      if(progress.status==='available')launchElement('button','创建练习仓库').onclick=()=>loadLaunch(true);
+      if(progress.status==='available')launchElement('button','创建练习仓库').onclick=()=>loadLaunch(true,true);
       if(progress.directory){
-        launchElement('p','在 DevLabs 根目录运行下列命令打开第一个 Lab。');
-        const directory="'"+progress.directory.replaceAll("'","'\\''")+"'";
-        const command=launchElement('pre','node tools/'+track+'.mjs lab '+directory+' '+firstLab);
-        command.className='terminal';
-        if(progress.dueAt)launchElement('p',progress.available?'延迟复测已开放。':projectDueText(progress.dueAt,'scheduled'));
+        const {labs,next}=progress.journey;
+        const labList=launchElement('ul','');
+        const labLabels={unstarted:'待练习',passed:'验证通过',failed:'最新验证未通过'};
+        for(const lab of labs)launchElement('li',lab.title+' · '+labLabels[lab.status]+
+          (lab.everPassed&&lab.status==='failed'?' · 曾通过':''),labList);
+        launchElement('p',practiceActionLabel(progress.journey));
+        if(next.command){
+          const command=launchElement('pre',next.command);
+          command.className='terminal';
+        }
         if(progress.records.length){
           const history=launchElement('ul','');
           for(const row of progress.records.slice().reverse()){
@@ -516,21 +567,23 @@ function bindPracticeTrack(launch,track,firstLab) {
             launchElement('code',row.commit,item);
           }
         }
-        launchElement('button','刷新练习记录').onclick=()=>loadLaunch();
+        launchElement('button','刷新练习记录').onclick=()=>loadLaunch(false,true);
       }
     }catch(error){if(launch.isConnected)launchStatus.textContent=error.message;}
-    finally{buttons.forEach(button=>button.disabled=false);}
+    finally{
+      buttons.forEach(button=>button.disabled=false);
+      if(refresh&&launch.isConnected)refreshOverview();
+    }
   }
   loadLaunch();
 }
 function bindTodoProjects() {
   const section=$('#todo-projects');
   const filter=$('#todo-project-filter');
-  bindPracticeTrack($('#todo-order-launch'),'order-launch','config');
-  bindPracticeTrack($('#todo-order-api'),'order-api','pagination');
-  bindPracticeTrack($('#todo-order-file'),'order-file','read');
-  bindPracticeTrack($('#todo-order-trace'),'order-trace','events');
-  bindPracticeTrack($('#todo-order-write'),'order-write','submit');
+  const refreshPractice=bindPracticeOverview($('#todo-practice-journey'));
+  for(const track of ['order-launch','order-api','order-file','order-trace','order-write']){
+    bindPracticeTrack($('#todo-'+track),track,refreshPractice);
+  }
   const matches=$('#todo-project-match');
   function applyFilter() {
     let count=0;

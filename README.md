@@ -33,6 +33,10 @@ npm start
 
 通过 S2 阶段考核后，学生也可从「学习待办」创建本机练习仓库。待办会回读该仓库的独立验收、延迟复测开放时间与已登记的 Git 提交。
 
+S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独立仓库后，用 `node tools/order-api.mjs labs` 查看分页、筛选和迁移三个 Lab，或用 `baseline 仓库根目录` 捕获已有客户端的真实 HTTP 响应。用 `lab 仓库根目录 pagination` 打开第一个工作树，后续标识为 `filters` 和 `migration`。用 `save Lab目录` 保存版本，`verify Lab目录` 检查旧版回归和新版分页，`practice Lab目录` 查看最近失败项对应的反例练习。
+
+迁移 Lab 可用 `assess Lab目录` 对已保存的提交进行独立验收，七天后用 `retest Lab目录` 复测。用 `deliver Lab目录` 登记通过独立验收的同一提交，用 `evidence 仓库根目录` 回看验证、复测和交付记录。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

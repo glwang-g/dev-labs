@@ -17,6 +17,8 @@ import {handleRoute,publicRoute} from './lib/route-service.mjs';
 import {routeJournal} from './lib/route-journal.mjs';
 import {launchEvidence} from './lib/order-launch-evidence.mjs';
 import {prepareLaunchRepository} from './lib/order-launch-workspace.mjs';
+import {orderApiEvidence} from './lib/order-api-evidence.mjs';
+import {orderApiWorkspace} from './lib/order-api-workspace.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -173,16 +175,19 @@ const handleInventoryRetest = createInventoryRetest({directory:path.join(DATA,'i
 const handleInventoryPort = createInventoryPort({directory:path.join(DATA,'inventory-port'),sourceDirectory:path.join(DATA,'inventory-retest'),
   template:path.join(ROOT,'templates/inventory-port'),inventoryTemplate:path.join(ROOT,'templates/inventory-transfer'),command:runCommand});
 const readProjectEvidence=createProjectEvidence({directory:DATA,command:runCommand});
-const launchDirectory=path.join(DATA,'order-launch');
-const launchAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
-async function orderLaunchProgress(){
-  if(!launchAllowed())return {status:'locked'};
-  const present=await fs.lstat(launchDirectory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+const practiceTracks={
+  '/api/order-launch':{directory:path.join(DATA,'order-launch'),read:launchEvidence,prepare:prepareLaunchRepository},
+  '/api/order-api':{directory:path.join(DATA,'order-api'),read:orderApiEvidence.read,prepare:orderApiWorkspace.prepare}
+};
+const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
+async function practiceProgress({directory,read}){
+  if(!practiceAllowed())return {status:'locked'};
+  const present=await fs.lstat(directory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
   if(!present)return {status:'available'};
-  if(!present.isDirectory())throw new Error('启动配置练习目录无效。');
-  const {records,dueAt,available}=await launchEvidence(launchDirectory);
+  if(!present.isDirectory())throw new Error('工程练习目录无效。');
+  const {records,dueAt,available}=await read(directory);
   return {status:records.some(item=>item.mode==='delivery')?'completed':'started',
-    directory:launchDirectory,records,dueAt,available};
+    directory,records:records.map(({observations,...entry})=>entry),dueAt,available};
 }
 
 async function handle(req, res, url, principal) {
@@ -195,7 +200,8 @@ async function handle(req, res, url, principal) {
       if (req.method==='GET'&&url.pathname==='/api/runtime-check') return json(res,200,{python:await inspectPython(runCommand)});
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
       if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
-      if (req.method==='GET'&&url.pathname==='/api/order-launch') return json(res,200,await orderLaunchProgress());
+      const practiceTrack=Object.hasOwn(practiceTracks,url.pathname)?practiceTracks[url.pathname]:null;
+      if (req.method==='GET'&&practiceTrack) return json(res,200,await practiceProgress(practiceTrack));
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});
@@ -236,11 +242,11 @@ async function handle(req, res, url, principal) {
         busy = true;
         try {
           const body = await bodyOf(req);
-          if (url.pathname==='/api/order-launch') {
-            if(body.action!=='prepare'||!launchAllowed())return json(res,403,{error:'完成 S2 阶段考核后可开始启动配置练习。'});
-            const current=await orderLaunchProgress();
-            if(current.status==='available')await prepareLaunchRepository(launchDirectory);
-            return json(res,200,await orderLaunchProgress());
+          if (practiceTrack) {
+            if(body.action!=='prepare'||!practiceAllowed())return json(res,403,{error:'完成 S2 阶段考核后可开始工程练习。'});
+            const current=await practiceProgress(practiceTrack);
+            if(current.status==='available')await practiceTrack.prepare(practiceTrack.directory);
+            return json(res,200,await practiceProgress(practiceTrack));
           }
           if (url.pathname==='/api/project-delivery') {
             const result=await readProjectEvidence(state,{deliveryId:body.deliveryId,pack:true});

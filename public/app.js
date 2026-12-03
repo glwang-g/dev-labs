@@ -415,7 +415,8 @@ function todo() {
     <nav class="actions learning-anchors" aria-label="待办分类">
       <a href="#todo-study">学习现场（${started.length+Number(Boolean(pendingExam))}）</a>
       <a href="#todo-assignments">指定补练（${assignments.length}）</a>
-      <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a><a href="#todo-order-launch">启动配置</a>
+      <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
+      <a href="#todo-order-launch">启动配置</a><a href="#todo-order-api">API 兼容迁移</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
@@ -458,17 +459,18 @@ function todo() {
     <section id="todo-order-launch" class="panel below-body teaching-section club-body">
       <h2>订单服务启动配置</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
+    </section>
+    <section id="todo-order-api" class="panel below-body teaching-section club-body">
+      <h2>订单 API 兼容迁移</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
     </section>`;
 }
-function bindTodoProjects() {
-  const section=$('#todo-projects');
-  const filter=$('#todo-project-filter');
-  const launch=$('#todo-order-launch');
+function bindPracticeTrack(launch,track,firstLab) {
   const launchStatus=launch.querySelector('[data-launch-status]');
   const launchContent=launch.querySelector('[data-launch-content]');
   const launchLabels={locked:'完成 S2 阶段考核后开放。',available:'可以创建独立练习仓库。',
     started:'练习仓库已就绪。',completed:'已有可复查的 Git 交付。'};
-  const evidenceLabels={assessment:'独立验收',retention:'延迟复测',delivery:'Git 交付'};
+  const evidenceLabels={training:'训练验证',assessment:'独立验收',retention:'延迟复测',delivery:'Git 交付'};
   function launchElement(tag,value,parent=launchContent){
     const element=document.createElement(tag);
     element.textContent=value;
@@ -481,7 +483,7 @@ function bindTodoProjects() {
     const buttons=[...launchContent.querySelectorAll('button')];
     buttons.forEach(button=>button.disabled=true);
     try{
-      const progress=await request('/api/order-launch',prepare?{action:'prepare'}:undefined);
+      const progress=await request('/api/'+track,prepare?{action:'prepare'}:undefined);
       if(!launch.isConnected)return;
       launchStatus.textContent=launchLabels[progress.status];
       launchContent.replaceChildren();
@@ -489,23 +491,29 @@ function bindTodoProjects() {
       if(progress.directory){
         launchElement('p','在 DevLabs 根目录运行下列命令打开第一个 Lab。');
         const directory="'"+progress.directory.replaceAll("'","'\\''")+"'";
-        const command=launchElement('pre','node tools/order-launch.mjs lab '+directory+' config');
+        const command=launchElement('pre','node tools/'+track+'.mjs lab '+directory+' '+firstLab);
         command.className='terminal';
         if(progress.dueAt)launchElement('p',progress.available?'延迟复测已开放。':projectDueText(progress.dueAt,'scheduled'));
         if(progress.records.length){
           const history=launchElement('ul','');
-          for(const row of progress.records){
+          for(const row of progress.records.slice().reverse()){
             const result=row.mode==='delivery'?'已登记':row.passed?'通过':'未通过';
             const item=launchElement('li',evidenceLabels[row.mode]+' · '+result+' · ',history);
             launchElement('code',row.commit,item);
           }
         }
-        launchElement('button','刷新配置练习记录').onclick=()=>loadLaunch();
+        launchElement('button','刷新练习记录').onclick=()=>loadLaunch();
       }
     }catch(error){if(launch.isConnected)launchStatus.textContent=error.message;}
     finally{buttons.forEach(button=>button.disabled=false);}
   }
   loadLaunch();
+}
+function bindTodoProjects() {
+  const section=$('#todo-projects');
+  const filter=$('#todo-project-filter');
+  bindPracticeTrack($('#todo-order-launch'),'order-launch','config');
+  bindPracticeTrack($('#todo-order-api'),'order-api','pagination');
   const matches=$('#todo-project-match');
   function applyFilter() {
     let count=0;

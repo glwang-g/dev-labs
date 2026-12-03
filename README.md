@@ -41,6 +41,10 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 在 Lab 工作树内运行 `node start.mjs preview` 获取源版本摘要。随后可用 `node start.mjs migrate 当前摘要` 迁移，用 `node start.mjs restore 当前摘要 备份摘要` 恢复。迁移与恢复命令共用写锁，写入失败时保留仍可读取的版本。用 `node tools/order-file.mjs save Lab目录` 留存代码草稿，`verify` 运行训练检查，`practice` 查看与失败规则匹配的补练。最后一个 Lab 支持 `assess`、七天后的 `retest`、`deliver` 和 `evidence`。
 
+通过 S2 阶段考核后，学生也能在学习待办创建「订单服务请求诊断」练习。用 `node tools/order-trace.mjs labs` 查看 Lab，通过 `lab 仓库根目录 events`、`readiness` 和 `lookup` 分别练习请求关联、存活与就绪、以及日志定位。在练习工作树内用 `node start.mjs logs` 读取最近 20 条诊断记录，用 `node start.mjs trace 请求标识` 查找单条。请求记录只保存约定的诊断字段，查询参数和业务内容留在请求现场。
+
+用 `node tools/order-trace.mjs save Lab目录` 保存代码，`verify` 运行真实 HTTP 检查，`practice` 查看匹配补练。最后一个 Lab 支持 `assess`、七天后的 `retest` 和 `deliver`。学习待办与 `evidence 仓库根目录` 可回看记录与对应 Git 提交。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

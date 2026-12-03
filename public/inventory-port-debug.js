@@ -4,6 +4,15 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
 const json=value=>JSON.stringify(value);
 const ops={reserve:'预留',release:'撤销',stock:'查看库存'};
 const kinds={sample:'公开样例',custom:'自建反例',rerun:'提交重跑'};
+const coverageLabels={matched:'预测与对照一致',incorrect:'预测与对照不同',unavailable:'未取得完整响应',
+  detected:'已识别',missed:'未识别',current:'当前版本',outdated:'历史版本',archived:'已归档',conflict:'交付与参考契约不一致'};
+const requestText=step=>step.method+' '+step.path+(step.body?' '+json(step.body):'');
+function download(evidence,filename) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;link.download=filename;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 const diagnostics={'runtime-unsupported':'Python 版本低于任务要求','runtime-unavailable':'Python 无法启动',
   'process-error':'执行进程返回错误',timeout:'执行超时',interrupted:'执行中断',
   'invalid-trace':'响应记录不完整'};
@@ -45,6 +54,8 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
     }
   } catch {}
   const selected=new Set();
+  const coverageSelected=new Set();
+  let coverageRun,lesson;
   let includeLogs=false;
   function rememberDraft() {
     try {deviceStore.setItem(storageKey,JSON.stringify({caseId,caseVersion,draft}));} catch {}
@@ -53,6 +64,47 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
   const send=body=>post('/api/inventory-port',body);
   const readResponse=value=>value?escape(value.status+' '+json(value.body)):'未取得响应';
   const isCurrent=()=>run?.revision===getContext().revision&&!getContext().edited;
+  function coverageMarkup() {
+    const records=model.coverage.records.slice().reverse();
+    if (!records.length) return '';
+    const faults=Object.entries(model.coverage.faults);
+    const chosen=records.filter(item=>coverageSelected.has(item.id));
+    const report=coverageRun;
+    return `<section class="port-replay">
+      <h3>反例验证力</h3>
+      <label class="field-label">验证记录<select class="text-field" data-coverage-read>
+        <option value="">选择一条记录</option>
+        ${records.map(item=>`<option value="${escape(item.id)}" ${item.id===report?.id?'selected':''}>
+          ${escape(item.title)} · 版本 ${item.version} · ${coverageLabels[item.status]}</option>`).join('')}
+      </select></label>
+      ${report?`<p>${escape(report.scenario.title)} · ${coverageLabels[report.reference.status]}
+        ${report.reference.step?` · 第 ${report.reference.step} 步 <code>${readResponse(report.reference.actual)}</code>`:''}</p>
+        <ul>${report.results.map(item=>{
+          const step=report.scenario.steps[item.step-1];
+          return `<li><strong>${escape(item.title)} · ${coverageLabels[item.status]}</strong>
+            ${step?`<p>第 ${item.step} 步 <code>${escape(requestText(step))}</code></p>
+              <p>预测 <code>${escape(json(step.prediction))}</code> · 对照 ${readResponse(item.reference)} · 缺陷版本 ${readResponse(item.actual)}</p>`:''}
+            ${item.status==='missed'?`<button data-coverage-lesson="${escape(item.id)}">打开匹配补练</button>`:''}</li>`;
+        }).join('')}</ul>`:''}
+      ${lesson?`<section class="port-replay"><h4>${escape(lesson.title)}</h4><p>初始库存 <code>${escape(json(lesson.initial))}</code></p>
+        <ol>${lesson.steps.map(step=>`<li><code>${escape(requestText(step))}</code></li>`).join('')}</ol>
+        ${lesson.practice?`<p>预测第 ${lesson.practice.prediction} 步 · 首次差异出现在第 ${lesson.practice.actual} 步</p>`:''}
+        <form data-coverage-practice class="actions"><label>预测最先出现差异的步骤
+          <input class="text-field" type="number" min="1" max="${lesson.steps.length}" name="prediction" required></label>
+          <button>运行补练</button></form></section>`:''}
+      <details data-coverage-summary ${root.querySelector('[data-coverage-summary]')?.open?'open':''}>
+        <summary>比较和导出验证记录</summary>
+        <fieldset class="club-fields"><legend>选择用于汇总的记录</legend>
+          ${records.map(item=>`<label><input type="checkbox" data-coverage-select="${escape(item.id)}" ${coverageSelected.has(item.id)?'checked':''}>
+            ${escape(item.title)} · 版本 ${item.version} · ${coverageLabels[item.status]}</label>`).join('')}
+        </fieldset>
+        ${chosen.length?`<ul>${faults.map(([id,title])=>{
+          const tested=chosen.filter(item=>item.results.some(row=>row.id===id&&['detected','missed'].includes(row.status)));
+          return `<li>${escape(title)} · 已识别 ${tested.filter(item=>item.results.some(row=>row.id===id&&row.status==='detected')).length} / 已取得结果 ${tested.length}</li>`;
+        }).join('')}</ul>`:''}
+        <button data-coverage-download ${chosen.length?'':'disabled'}>导出选定验证记录 JSON</button>
+      </details></section>`;
+  }
   function draw() {
     rememberDraft();
     const active=currentCase();
@@ -93,8 +145,10 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
         ${active?`<div class="actions"><button data-case-archive>${active.archived?'恢复反例':'归档反例'}</button>
           ${active.archived?'':model.commit?`<label class="field-label">Python 交付提交<select id="port-rerun-commit" class="text-field">
             <option value="${escape(model.commit)}">${escape(model.commit.slice(0,12))}</option></select></label>
-            <button data-case-run>按提交重跑已保存版本</button>`:'<button data-case-run>运行已保存版本</button>'}</div>`:''}
+            <button data-case-run>按提交重跑已保存版本</button>`:'<button data-case-run>运行已保存版本</button>'}
+          ${active.archived?'':'<button data-coverage-run>检查已保存反例能否发现缺陷</button>'}</div>`:''}
       </details>
+      ${coverageMarkup()}
       ${model.debugRuns.length?`<div class="actions">
         <label class="field-label">筛选运行<select class="text-field" id="port-run-filter">
           ${Object.entries({all:'全部',current:'当前草稿',...kinds}).map(([id,label])=>
@@ -231,11 +285,39 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
     if (logsChoice) logsChoice.onchange=()=>{includeLogs=logsChoice.checked;};
     if (exportButton) exportButton.onclick=()=>execute(async()=>{
       const evidence=await send({action:'debug-export',runIds:[...selected],includeLogs});
-      const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
-      const link=document.createElement('a');
-      link.href=url;link.download='devlabs-inventory-debug.json';link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      download(evidence,'devlabs-inventory-debug.json');
     },'');
+    root.querySelector('[data-coverage-run]')?.addEventListener('click',()=>execute(()=>
+      runRequest({action:'coverage-run',caseId,version:caseVersion}),'反例验证已记录。'));
+    root.querySelector('[data-coverage-read]')?.addEventListener('change',event=>{
+      lesson=null;
+      if (event.target.value) execute(()=>send({action:'coverage-read',runId:event.target.value}),'');
+      else {coverageRun=null;draw();}
+    });
+    for (const button of root.querySelectorAll('[data-coverage-lesson]')) button.onclick=()=>execute(async()=>{
+      const request={runId:coverageRun.id,fault:button.dataset.coverageLesson};
+      const result=await send({action:'coverage-lesson',...request});
+      lesson={...result.lesson,...request};
+    },'');
+    const practice=root.querySelector('[data-coverage-practice]');
+    if (practice) practice.onsubmit=event=>{
+      event.preventDefault();
+      execute(async()=>{
+        const result=await send({action:'coverage-practice',runId:lesson.runId,fault:lesson.fault,
+          prediction:Number(practice.elements.prediction.value)});
+        lesson={...lesson,practice:result.practice};
+      },'补练已记录。');
+    };
+    for (const checkbox of root.querySelectorAll('[data-coverage-select]')) checkbox.onchange=()=>{
+      const id=checkbox.dataset.coverageSelect;
+      if (checkbox.checked) coverageSelected.add(id);
+      else coverageSelected.delete(id);
+      draw();root.querySelector('[data-coverage-select="'+CSS.escape(id)+'"]')?.focus();
+    };
+    root.querySelector('[data-coverage-download]')?.addEventListener('click',()=>execute(async()=>{
+      const evidence=await send({action:'coverage-export',runIds:[...coverageSelected]});
+      download(evidence,'devlabs-inventory-coverage.json');
+    },''));
   }
   async function execute(work,success) {
     if (busy) return;
@@ -250,6 +332,7 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
       message=success;
       if (result?.debugRuns) {onState(result);update(result);}
       else if (result?.run) {run=result.run;stepIndex=0;draw();}
+      else if (result?.coverageRun) {coverageRun=result.coverageRun;draw();}
       else draw();
     } catch (error) {
       message=error.message;
@@ -259,6 +342,7 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
   function update(next) {
     model=next;
     if (next.debugRun) {run=next.debugRun;stepIndex=0;}
+    if (next.coverageRun) {coverageRun=next.coverageRun;lesson=null;}
     if (next.selectedCase) {
       caseId=next.selectedCase;
       const item=currentCase();

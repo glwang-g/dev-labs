@@ -15,6 +15,7 @@ const diagnostics={
   'process-error':'执行进程返回错误', timeout:'执行超时', interrupted:'执行中断',
   'invalid-trace':'未读到完整的 HTTP 响应记录'
 };
+const challengeStatus={locked:'交付后开放',available:'可以开始',waiting:'尚未到期',passed:'已通过',failed:'未通过',ended:'已结束'};
 
 export function bindInventoryPort({post,deviceStore,projectPath}) {
   const root=document.querySelector('#inventory-port-root');
@@ -50,8 +51,52 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       return result;
     } finally {showPending();}
   }
+  async function challengeRequest(body) {
+    if (busy||disposed||debug.busy) return;
+    busy=true;
+    const controls=[...root.querySelectorAll('button:not(:disabled), textarea, select')];
+    controls.forEach(element=>{element.disabled=true;});
+    const status=root.querySelector('[data-challenge-status]');
+    status.textContent='正在保存或运行…';
+    try {
+      model=await post('/api/inventory-port',body);
+      if (!disposed) draw();
+    } catch (error) {
+      if (!disposed) status.textContent=error.message;
+    } finally {busy=false;controls.forEach(element=>{element.disabled=false;});}
+  }
+  function drawChallenge(active) {
+    const draftKey=key+':challenge:'+active.id;
+    let value='[]';
+    try {value=deviceStore.getItem(draftKey)??value;} catch {}
+    root.innerHTML=`<section class="panel club-body port-panel">
+      <h1>${escape(active.title)}</h1><p>${escape(active.brief)}</p>
+      <p>初始库存 <code>${pretty(active.initial)}</code></p>
+      <details><summary>JSON 请求格式</summary><ul>
+        <li>预留 <code>{"operation":"reserve","order":"编号","goods":[{"sku":"商品","quantity":1}],"status":201}</code></li>
+        <li>撤销 <code>{"operation":"release","order":"编号","status":200}</code></li>
+        <li>查询 <code>{"operation":"stock","stock":{"商品":1}}</code></li>
+      </ul><p>用数组按顺序填写各步，状态码和库存字段用于记录预测。</p></details>
+      <form class="club-fields" data-challenge-form>
+        <label class="field-label">请求与预测<textarea name="steps" class="text-field" rows="12" maxlength="16000" spellcheck="false" required></textarea></label>
+        <div class="actions"><button>提交独立验证</button><button type="button" data-challenge-end>结束本次任务</button></div>
+      </form><p data-challenge-status role="status"></p></section>`;
+    const form=root.querySelector('[data-challenge-form]');
+    const input=form.elements.steps;
+    input.value=value;
+    input.oninput=()=>{try {deviceStore.setItem(draftKey,input.value);} catch {}};
+    form.onsubmit=event=>{
+      event.preventDefault();
+      let steps;
+      try {steps=JSON.parse(input.value);}
+      catch {root.querySelector('[data-challenge-status]').textContent='请求与预测需要使用有效的 JSON 数组。';return;}
+      challengeRequest({action:'challenge-submit',id:active.id,steps});
+    };
+    root.querySelector('[data-challenge-end]').onclick=()=>challengeRequest({action:'challenge-end',id:active.id});
+  }
   function draw(message='') {
     editors.forEach(editor=>editor.dispose());
+    if (model.coverageChallenge.active) {editors=[];drawChallenge(model.coverageChallenge.active);return;}
     if (backup&&model.files.every(file=>backup.draft[file]===model.draft[file])) store(null);
     const complete=model.status==='completed';
     const conflict=Boolean(backup&&(complete||backup.revision!==model.revision));
@@ -118,6 +163,26 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
               ${check.parity===null?'':check.parity?' · 两端一致':' · 两端不同'}</li>`).join('')}</ul>
           </div></li>`).join('')}</ol></details>`:''}
       </section><div data-port-debug-placeholder></div>`;
+    if (complete) {
+      const {state,due,attempts}=model.coverageChallenge;
+      const phases={transfer:'独立迁移',delayed:'延迟复测'};
+      root.querySelector('[data-port-debug-placeholder]').insertAdjacentHTML('beforebegin',
+        `<section class="panel below-body club-body port-panel"><h2>反例设计的独立任务</h2>
+        ${Object.entries(phases).map(([id,label])=>`<p>${label} · ${challengeStatus[state[id]]}
+          ${id==='delayed'&&state[id]==='waiting'?` · ${escape(new Date(due).toLocaleString('zh-CN'))}`:''}
+          ${state[id]==='available'?` <button data-challenge-start="${id}">开始${label}</button>`:''}</p>`).join('')}
+        ${attempts.length?`<details><summary>独立任务记录</summary><ul>${attempts.slice().reverse().map(item=>
+          `<li>${phases[item.phase]} · ${challengeStatus[item.status]} · ${escape(new Date(item.at).toLocaleString('zh-CN'))}
+            ${item.checks?` <p>状态链 ${item.checks.workflow?'通过':'未通过'} · 预测 ${item.checks.prediction?'通过':'未通过'} · 区分缺陷 ${item.checks.distinguishes?'通过':'未通过'}</p>`:''}</li>`).join('')}</ul></details>`:''}
+        <p data-challenge-status role="status"></p></section>`);
+      for (const button of root.querySelectorAll('[data-challenge-start]')) button.onclick=()=>{
+        if (pending.current) {
+          root.querySelector('[data-challenge-status]').textContent='请先处理上次待确认的运行。';
+          return;
+        }
+        challengeRequest({action:'challenge-start',phase:button.dataset.challengeStart});
+      };
+    }
     const fields=[...root.querySelectorAll('[data-port-file]')];
     for (const field of fields) {
       field.value=draft[field.dataset.portFile];

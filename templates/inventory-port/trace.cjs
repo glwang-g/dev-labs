@@ -1,12 +1,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {createService} = require('../inventory-transfer/service.cjs');
-const {createInventory} = require(path.resolve(process.argv[2]));
+const [, , source, variant] = process.argv;
+const {createInventory} = source==='--fault-model'?require('./fault-model.cjs'):require(path.resolve(source));
 
 const report = entry => fs.writeSync(3, JSON.stringify(entry)+'\n');
 
 async function trace(scenario, index) {
-  const server = createService(createInventory(scenario.initial));
+  const server = createService(createInventory(scenario.initial,variant));
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   try {
     const origin='http://127.0.0.1:'+server.address().port;

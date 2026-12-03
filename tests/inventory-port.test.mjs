@@ -9,6 +9,8 @@ import {inspectPython} from '../lib/runtime-preflight.mjs';
 import {clubPilotSummary} from '../lib/club-pilot.mjs';
 import {portfolioItems} from '../lib/learning-extras.mjs';
 import {createInventoryPort,inventoryPortEvidence} from '../lib/inventory-port.mjs';
+import {portSamples} from '../lib/inventory-port-cases.mjs';
+import {readPortTrace} from '../lib/inventory-port-debug.mjs';
 
 const draft={
   'policy.py':`def signature(lines):
@@ -72,7 +74,8 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     git(sourceDirectory,'commit','-qam','Fix retries');
     const sourceCommit=git(sourceDirectory,'rev-parse','HEAD');
     const state={inventoryRetest:{commit:sourceCommit}};
-    const run=createInventoryPort({directory,sourceDirectory,template,inventoryTemplate,command});
+    let time=Date.parse('2026-03-01T10:00:00Z');
+    const run=createInventoryPort({directory,sourceDirectory,template,inventoryTemplate,command,clock:()=>time});
     await assert.rejects(run({},{action:'open'}),/先完成网页库存复测/);
     const opened=await run(state,{action:'open'});
     const submit=(model,action,code,extra)=>run(state,{action,revision:model.revision,draft:code,...extra});
@@ -157,6 +160,26 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     ]}}),/接口格式/);
     const savedCase=await run(state,{action:'case-save',scenario});
     const {id:caseId,version}=savedCase.savedCases[0];
+    const coverageBody={action:'coverage-run',caseId,version,requestId:'coverage-request-1'};
+    const covered=await run(state,coverageBody);
+    const record=covered.coverageRun;
+    assert.equal(record.reference.status,'matched');
+    assert.deepEqual(record.results.map(item=>item.status),['missed','detected','missed','missed']);
+    assert.deepEqual(record.results[1],{id:'failed-order-lock',title:'缺货后的编号被锁定',status:'detected',step:2,
+      reference:{status:201,body:{}},actual:{status:409,body:{}}});
+    assert.equal((await run(JSON.parse(JSON.stringify(state)),coverageBody)).coverageRun.id,record.id);
+    const help={runId:record.id,fault:'repeat-release'};
+    const lesson=await run(state,{action:'coverage-lesson',...help});
+    assert.ok(lesson.lesson.steps.every(step=>!Object.hasOwn(step,'expected')));
+    const practicedCoverage=await run(state,{action:'coverage-practice',...help,prediction:4});
+    assert.equal(practicedCoverage.practice.passed,true);
+    assert.equal(inventoryPortEvidence(state).coveragePractice.length,1);
+    const wrongCase=await run(state,{action:'case-save',scenario:{...scenario,title:'错误预测',
+      steps:[{operation:'stock',status:404}]}});
+    const wrongId=wrongCase.selectedCase;
+    const wrongCheck=await run(state,{action:'coverage-run',caseId:wrongId,version:1});
+    assert.equal(wrongCheck.coverageRun.reference.status,'incorrect');
+    assert.deepEqual(wrongCheck.coverageRun.results,[]);
     const customRequest={action:'case-run',caseId,version,revision:synchronized.revision,requestId:'custom-run-request-1'};
     const customRun=await run(state,customRequest);
     assert.equal(customRun.debugRun.passed,true);
@@ -164,12 +187,15 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     const editedCase=await run(state,{action:'case-save',caseId,version,scenario:{...scenario,title:'重命名后的反例'}});
     assert.equal(editedCase.savedCases[0].version,2);
     await assert.rejects(run(state,{action:'case-save',caseId,version,scenario}),/版本已更新/);
+    await assert.rejects(run(state,{action:'coverage-run',caseId,version}),/当前版本/);
+    assert.equal(editedCase.coverage.records[0].status,'outdated');
     const savedTrace=await run(state,{action:'debug-read',runId:customRun.debugRun.id});
     assert.equal(savedTrace.run.scenario.title,'同一编号重试');
     assert.equal((await run(state,customRequest)).debugRun.id,customRun.debugRun.id);
     assert.notEqual(sample.debugRun.revision,contaminated.debugRun.revision);
     assert.equal(editedCase.debugRuns.filter(entry=>entry.kind==='sample').length,5);
     const archived=await run(state,{action:'case-archive',caseId,version:2,archived:true});
+    assert.equal(archived.coverage.records[0].status,'archived');
     await assert.rejects(run(state,{action:'case-run',caseId,version:archived.savedCases[0].version,revision:synchronized.revision}),/未归档/);
     const restored=await run(state,{action:'case-archive',caseId,version:3,archived:false});
     const shipped=await submit(synchronized,'deliver',draft,{requestId:'deliver-run-request-1'});
@@ -193,6 +219,66 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     assert.ok(exported.records.every(record=>record.logs===undefined));
     const withLogs=await run(state,{action:'debug-export',runIds:[sample.debugRun.id],includeLogs:true});
     assert.match(withLogs.records[0].logs.js.stdout,/JS runtime output/);
+
+    await assert.rejects(run(state,{action:'challenge-start',phase:'delayed'}),/不可开始/);
+    const transfer=await run(state,{action:'challenge-start',phase:'transfer'});
+    const active=transfer.coverageChallenge.active;
+    assert.equal((await run(state,{action:'open'})).coverageChallenge.active.id,active.id);
+    assert.equal(transfer.coverage,undefined);
+    assert.equal(transfer.samples,undefined);
+    await assert.rejects(run(state,coverageBody),/独立任务进行中/);
+    await assert.rejects(run(state,{action:'coverage-lesson',...help}),/独立任务进行中/);
+    const request=(order,goods,status)=>({operation:'reserve',order,goods:goods.map(([sku,quantity])=>({sku,quantity})),status});
+    const release=order=>({operation:'release',order,status:200});
+    const stock=stock=>({operation:'stock',stock});
+    const steps=[request('first',[['ribbon',2]],201),request('second',[['ribbon',3]],201),release('first'),
+      release('first'),stock({ribbon:6}),release('second'),stock({ribbon:9})];
+    const submitTransfer={action:'challenge-submit',id:active.id,steps};
+    const transferResult=await run(state,submitTransfer);
+    assert.equal(transferResult.coverageChallenge.state.transfer,'passed');
+    assert.equal(transferResult.coverageChallenge.state.delayed,'waiting');
+    assert.equal((await run(state,submitTransfer)).coverageChallenge.attempts.length,1);
+    time=Date.parse(transferResult.coverageChallenge.due)-1;
+    await assert.rejects(run(state,{action:'challenge-start',phase:'delayed'}),/不可开始/);
+    time++;
+    const delayed=await run(state,{action:'challenge-start',phase:'delayed'});
+    const delayedResult=await run(state,{action:'challenge-submit',id:delayed.coverageChallenge.active.id,
+      steps:[request('held',[['clip',3]],201),request('waiting',[['card',4],['clip',3]],409),
+        stock({card:7,clip:2}),release('held'),request('waiting',[['clip',3],['card',4]],201),stock({card:3,clip:2})]});
+    assert.equal(delayedResult.coverageChallenge.state.delayed,'passed');
+    const coverageExport=await run(state,{action:'coverage-export',runIds:[record.id]});
+    assert.equal(coverageExport.records.length,1);
+    assert.equal(coverageExport.records[0].id,record.id);
+    assert.deepEqual(coverageExport.assessments.map(item=>item.status),['passed','passed']);
+    assert.ok(coverageExport.assessments.every(item=>!Object.hasOwn(item,'scenario')));
     assert.doesNotMatch(JSON.stringify(exported),/"restock"|"clip"|"class Inventory"/);
   } finally { await fs.rm(root,{recursive:true,force:true}); }
+});
+
+test('public HTTP samples distinguish each inventory fault from the reference model',async ()=>{
+  const temporary=await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-stock-fault-test-'));
+  try {
+    process.env.DEVLABS_DATA_DIR=temporary;
+    const {command}=await import('../server.mjs');
+    const runner=fileURLToPath(new URL('../templates/inventory-port/trace.cjs',import.meta.url));
+    const inventoryPort=fileURLToPath(new URL('../templates/inventory-port',import.meta.url));
+    const inventoryTransfer=fileURLToPath(new URL('../templates/inventory-transfer',import.meta.url));
+    const variants=[
+      [null,[]],['partial-reserve',['atomic']],['failed-order-lock',['atomic']],
+      ['ordered-signature',['identity']],['repeat-release',['release']]
+    ];
+    for (const [variant,targets] of variants) {
+      const options=['--permission','--allow-net','--allow-fs-read='+inventoryPort,
+        '--allow-fs-read='+inventoryTransfer,runner,'--fault-model'];
+      const result=await command(process.execPath,variant?[...options,variant]:options,
+        {input:JSON.stringify(portSamples),captureChannels:true, home:temporary});
+      const {rows,diagnostic}=readPortTrace(result,portSamples);
+      assert.equal(diagnostic,null,result.stderr);
+      for (const [index,sample] of portSamples.entries()) {
+        const expected=sample.steps.map(step=>step.expected);
+        if (targets.includes(sample.id)) assert.notDeepEqual(rows[index],expected);
+        else assert.deepEqual(rows[index],expected);
+      }
+    }
+  } finally {await fs.rm(temporary,{recursive:true,force:true});}
 });

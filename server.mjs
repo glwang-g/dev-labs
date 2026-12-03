@@ -45,11 +45,19 @@ const pilotRevision=pilotBuild.digest('hex').slice(0,12);
 const requestedData = path.resolve(process.env.DEVLABS_DATA_DIR || path.join(ROOT, '.devlabs'));
 await fs.mkdir(requestedData, { recursive: true });
 const BASE = await fs.realpath(requestedData);
-export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}, home = BASE } = {}) {
+export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}, home = BASE, captureChannels=false } = {}) {
   return new Promise(resolve => {
-    const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: home, LANG: 'en_US.UTF-8', ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdio = captureChannels ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
+    const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: home, LANG: 'en_US.UTF-8', ...env }, stdio });
     let output = '', expired = false, outputTooLarge = false, settled = false;
-    const finish = result => { if (!settled) { settled = true; clearTimeout(timer); resolve(result); } };
+    const channels=captureChannels?{stdout:'',stderr:'',trace:'',truncated:false}:null;
+    const finish = result => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(channels?{...result,...channels}:result);
+      }
+    };
     const timer = setTimeout(() => { expired = true; child.kill('SIGKILL'); }, timeout);
     const capture = chunk => {
       if (outputTooLarge) return;
@@ -60,8 +68,22 @@ export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}
         child.kill('SIGKILL');
       }
     };
-    child.stdout.setEncoding('utf8').on('data', capture);
-    child.stderr.setEncoding('utf8').on('data', capture);
+    if (channels) {
+      for (const [stream,pipe] of [['stdout',child.stdout],['stderr',child.stderr],['trace',child.stdio[3]]]) {
+        pipe.setEncoding('utf8').on('data',chunk=>{
+          const limit=stream==='trace'?60000:4000;
+          const remaining=limit-channels[stream].length;
+          channels[stream]+=chunk.slice(0,remaining);
+          if (chunk.length>remaining) {
+            if (stream==='trace') {outputTooLarge=true;child.kill('SIGKILL');}
+            else channels.truncated=true;
+          }
+        });
+      }
+    } else {
+      child.stdout.setEncoding('utf8').on('data',capture);
+      child.stderr.setEncoding('utf8').on('data',capture);
+    }
     child.on('error', e => finish({ code: 1, output: e.message }));
     child.on('close', code => finish({
       code: outputTooLarge ? null : code,

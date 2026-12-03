@@ -64,7 +64,8 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     const tool=fileURLToPath(new URL('../tools/inventory-retest.mjs',import.meta.url));
     execFileSync(process.execPath,[tool,'prepare',sourceDirectory]);
     const jsFile=path.join(sourceDirectory,'store.cjs');
-    const fixedJs=(await fs.readFile(jsFile,'utf8')).replace('        reservations.set(id, { lines: [], signature, released: true });\n','');
+    const fixedJs=(await fs.readFile(jsFile,'utf8')).replace('        reservations.set(id, { lines: [], signature, released: true });\n','')+
+      '\nconsole.log("JS runtime output");\n';
     await fs.writeFile(jsFile,fixedJs);
     const git=(cwd,...args)=>execFileSync('git',['-c','user.name=Test Learner','-c','user.email=test@devlabs.local',
       '-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args],{cwd,encoding:'utf8'}).trim();
@@ -84,10 +85,21 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     const saved=await submit(opened,'save',wrong);
     await assert.rejects(submit(opened,'save',draft),/其他页面更新/);
     assert.deepEqual((await run(JSON.parse(JSON.stringify(state)),{action:'open'})).draft,wrong);
-    const sample=await submit(saved,'sample',wrong,{sampleId:'atomic'});
+    const sampleOptions={sampleId:'atomic',requestId:'test-sample-request-1'};
+    const sample=await submit(saved,'sample',wrong,sampleOptions);
     assert.equal(sample.latestSample.passed,true);
     assert.equal(sample.commit,null);
     assert.deepEqual(sample.latestSample.python,sample.latestSample.js);
+    assert.match(sample.debugRun.logs.js.stdout,/JS runtime output/);
+    assert.equal(sample.debugRun.execution.js.version,process.version);
+    assert.equal(sample.debugRun.execution.python.version,runtime.version);
+    assert.ok(sample.debugRun.execution.python.elapsedMs>=0);
+    assert.equal(sample.receipt.replayed,false);
+    const resumed=await run(JSON.parse(JSON.stringify(state)),{...sampleOptions,action:'sample',revision:saved.revision,draft:wrong});
+    assert.equal(resumed.debugRun.id,sample.debugRun.id);
+    assert.equal(resumed.receipt.replayed,true);
+    assert.equal(resumed.attempts.length,sample.attempts.length);
+    await assert.rejects(submit(saved,'sample',wrong,{...sampleOptions,sampleId:'identity'}),/用于其他内容/);
     const failed=await submit(sample,'check',wrong);
     assert.equal(failed.attempts.at(-1).passed,false);
     assert.deepEqual(failed.practice.map(item=>item.id),['atomic']);
@@ -107,18 +119,34 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     const invalidAssessment=await submit(unavailable,'check',invalid);
     assert.equal(invalidAssessment.debugRun,undefined);
     assert.equal(invalidAssessment.attempts.at(-1).location,undefined);
-    const runtimeFailure={...draft,'inventory.py':draft['inventory.py'].replace('normalized = signature(lines)',
-      'raise ValueError("do not expose this traceback")')};
-    const runtimeSample=await submit(invalidAssessment,'sample',runtimeFailure,{sampleId:'atomic'});
+    const runtimeFailure={...draft,'inventory.py':draft['inventory.py'].replace('if order_id not in self.reservations:',
+      'raise ValueError("do not expose this traceback")\n        if order_id not in self.reservations:')};
+    const runtimeSample=await submit(invalidAssessment,'sample',runtimeFailure,{sampleId:'release'});
     assert.equal(runtimeSample.debugRun.location.file,'inventory.py');
     assert.doesNotMatch(JSON.stringify(runtimeSample.debugRun),/do not expose this traceback|private\/var/);
+    assert.deepEqual(runtimeSample.debugRun.python,[{status:201,body:{}}]);
+    assert.deepEqual(runtimeSample.debugRun.mismatch,{js:-1,python:1});
     const mixedOutput={...draft,'inventory.py':draft['inventory.py']+'\nprint("extra output")\n'};
     const contaminated=await submit(runtimeSample,'sample',mixedOutput,{sampleId:'atomic'});
-    assert.equal(contaminated.attempts.at(-1).diagnostics.python,'invalid-trace');
-    const checked=await submit(contaminated,'check',draft);
+    assert.equal(contaminated.latestSample.passed,true);
+    assert.equal(contaminated.debugRun.logs.python.stdout,'extra output\n');
+    const warning={...draft,'inventory.py':draft['inventory.py']+
+      '\nimport sys\nprint("local diagnostic", file=sys.stderr)\nprint("x" * 65000)\n'};
+    const withWarning=await submit(contaminated,'sample',warning,{sampleId:'atomic'});
+    assert.equal(withWarning.latestSample.passed,true);
+    assert.equal(withWarning.debugRun.logs.python.stderr,'local diagnostic\n');
+    assert.equal(withWarning.debugRun.logs.python.stdout.length,4000);
+    assert.equal(withWarning.debugRun.logs.python.truncated,true);
+    const privateOutput={...draft,'inventory.py':draft['inventory.py'].replace('self.stock = dict(initial)',
+      'print("private run", sorted(initial))\n        self.stock = dict(initial)')};
+    const checked=await submit(withWarning,'check',privateOutput);
     assert.equal(checked.attempts.at(-1).diagnostics.python,null);
     assert.equal(checked.attempts.at(-1).passed,true);
     assert.equal(checked.commit,null);
+    assert.equal(checked.latestSample.logs,undefined);
+    assert.doesNotMatch(JSON.stringify({attempt:checked.attempt,evidence:inventoryPortEvidence(state)}),
+      /private run|local diagnostic|JS runtime output|"restock"|"clip"/);
+    const synchronized=await submit(checked,'save',draft);
     const scenario={title:'同一编号重试',initial:{paper:4},steps:[
       {operation:'reserve',order:'cart',goods:[{sku:'paper',quantity:5}],status:409},
       {operation:'reserve',order:'cart',goods:[{sku:'paper',quantity:1}],status:201},
@@ -129,7 +157,8 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     ]}}),/接口格式/);
     const savedCase=await run(state,{action:'case-save',scenario});
     const {id:caseId,version}=savedCase.savedCases[0];
-    const customRun=await run(state,{action:'case-run',caseId,version,revision:checked.revision});
+    const customRequest={action:'case-run',caseId,version,revision:synchronized.revision,requestId:'custom-run-request-1'};
+    const customRun=await run(state,customRequest);
     assert.equal(customRun.debugRun.passed,true);
     assert.equal(customRun.debugRun.scenario.steps[2].prediction.body.paper,3);
     const editedCase=await run(state,{action:'case-save',caseId,version,scenario:{...scenario,title:'重命名后的反例'}});
@@ -137,14 +166,15 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     await assert.rejects(run(state,{action:'case-save',caseId,version,scenario}),/版本已更新/);
     const savedTrace=await run(state,{action:'debug-read',runId:customRun.debugRun.id});
     assert.equal(savedTrace.run.scenario.title,'同一编号重试');
+    assert.equal((await run(state,customRequest)).debugRun.id,customRun.debugRun.id);
     assert.notEqual(sample.debugRun.revision,contaminated.debugRun.revision);
-    assert.equal(editedCase.debugRuns.filter(entry=>entry.kind==='sample').length,4);
+    assert.equal(editedCase.debugRuns.filter(entry=>entry.kind==='sample').length,5);
     const archived=await run(state,{action:'case-archive',caseId,version:2,archived:true});
-    await assert.rejects(run(state,{action:'case-run',caseId,version:archived.savedCases[0].version,revision:checked.revision}),/未归档/);
+    await assert.rejects(run(state,{action:'case-run',caseId,version:archived.savedCases[0].version,revision:synchronized.revision}),/未归档/);
     const restored=await run(state,{action:'case-archive',caseId,version:3,archived:false});
-    const shipped=await submit(checked,'deliver',draft);
+    const shipped=await submit(synchronized,'deliver',draft,{requestId:'deliver-run-request-1'});
     assert.equal(shipped.status,'completed');
-    assert.equal((await submit(checked,'deliver',draft)).commit,shipped.commit);
+    assert.equal((await submit(synchronized,'deliver',draft,{requestId:'deliver-run-request-1'})).attempt.id,shipped.attempt.id);
     assert.equal(git(directory,'show',shipped.commit+':policy.py'),draft['policy.py'].trim());
     assert.equal(git(sourceDirectory,'rev-parse','HEAD'),sourceCommit);
     assert.equal(await fs.readFile(jsFile,'utf8'),fixedJs);
@@ -160,6 +190,9 @@ test('Python port compares real HTTP responses, catches an unseen state journey,
     assert.equal(await fs.readFile(path.join(directory,'inventory.py'),'utf8'),'invalid working tree');
     const exported=await run(state,{action:'debug-export',runIds:[sample.debugRun.id,rerun.debugRun.id]});
     assert.deepEqual(exported.records.map(entry=>entry.kind),['sample','rerun']);
+    assert.ok(exported.records.every(record=>record.logs===undefined));
+    const withLogs=await run(state,{action:'debug-export',runIds:[sample.debugRun.id],includeLogs:true});
+    assert.match(withLogs.records[0].logs.js.stdout,/JS runtime output/);
     assert.doesNotMatch(JSON.stringify(exported),/"restock"|"clip"|"class Inventory"/);
   } finally { await fs.rm(root,{recursive:true,force:true}); }
 });

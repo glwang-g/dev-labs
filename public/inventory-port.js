@@ -1,5 +1,6 @@
 import {bindCodeEditor} from './code-editor.js';
 import {createInventoryPortDebug} from './inventory-port-debug.js';
+import {pendingRequest} from './pending-request.js';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
@@ -18,8 +19,9 @@ const diagnostics={
 export function bindInventoryPort({post,deviceStore,projectPath}) {
   const root=document.querySelector('#inventory-port-root');
   const key='devlabs-inventory-port:'+projectPath;
+  const pending=pendingRequest(key+':run');
   let model,backup,busy=false,disposed=false,sampleId,editors=[];
-  const debug=createInventoryPortDebug({post,deviceStore,storageKey:key+':case',
+  const debug=createInventoryPortDebug({post,runRequest,deviceStore,storageKey:key+':case',
     getContext:()=>({revision:model.revision,edited:Boolean(backup)}),
     onState:value=>{model=value;},
     onLocate:({file,line})=>editors[model.files.indexOf(file)]?.locate(line)});
@@ -30,6 +32,23 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       if (value) deviceStore.setItem(key,JSON.stringify(value));
       else deviceStore.removeItem(key);
     } catch {}
+  }
+  function showPending() {
+    const controls=root.querySelector('[data-port-pending]');
+    if (controls) controls.hidden=!pending.current;
+  }
+  async function runRequest(body) {
+    if (pending.current) throw new Error('请先处理上次待确认的运行。');
+    pending.set({...body,requestId:crypto.randomUUID()});
+    return confirmRun();
+  }
+  async function confirmRun() {
+    try {
+      const result=await post('/api/inventory-port',pending.current);
+      if (result.receipt?.requestId!==pending.current.requestId) throw new Error('未收到本次运行回执。');
+      pending.set(null);
+      return result;
+    } finally {showPending();}
   }
   function draw(message='') {
     editors.forEach(editor=>editor.dispose());
@@ -63,6 +82,11 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
           <button data-port-action="deliver" ${conflict?'disabled':''}>验收并创建 Git 提交</button>
         </div>`}
         <p id="inventory-port-status" role="status">${escape(message||(backup&&!conflict?'当前是浏览器草稿。':''))}</p>
+        <div data-port-pending ${pending.current?'':'hidden'}>
+          <p>上次运行尚待确认。可以找回已保存结果，或重新执行原请求。</p>
+          <button data-port-retry>恢复上次运行</button>
+          <button data-port-forget>移除本页待确认请求</button>
+        </div>
         <details id="port-public" ${publicOpen||sampleResult?'open':''}><summary>查看公开样例与响应对照</summary>
           <label class="field-label">公开样例<select id="port-sample" class="text-field">${model.samples.map(item=>
             `<option value="${escape(item.id)}" ${item.id===sampleId?'selected':''}>${escape(item.title)}</option>`).join('')}</select></label>
@@ -110,6 +134,12 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       sampleId=event.target.value;draw();root.querySelector('#port-sample').focus();
     };
     for (const button of root.querySelectorAll('[data-port-action]')) button.onclick=()=>run(button.dataset.portAction);
+    root.querySelector('[data-port-retry]').onclick=()=>run('retry');
+    root.querySelector('[data-port-forget]').onclick=()=>{
+      if (busy||debug.busy) return;
+      pending.set(null);showPending();
+      root.querySelector('#inventory-port-status').textContent='已移除本页待确认请求。';
+    };
     for (const button of root.querySelectorAll('[data-port-resolve]')) button.onclick=()=>{
       store(button.dataset.portResolve==='server'?null:{revision:model.revision,draft:backup.draft});draw();
     };
@@ -123,17 +153,21 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
   }
   async function run(action,training) {
     if (busy||disposed||debug.busy) return;
-    const body=action==='open'?{action}:training?{action,...training}:
-      {action,revision:model.revision,draft:readDraft(),sampleId};
+    if (action==='retry'&&!pending.current) return;
+    const recovered=action==='retry'?pending.current:null;
+    const body=recovered||(action==='open'?{action}:training?{action,...training}:
+      {action,revision:model.revision,draft:readDraft(),sampleId});
     busy=true;
     const controls=[...root.querySelectorAll('button:not(:disabled), textarea, select')];
     controls.forEach(element=>{element.disabled=true;});
     try {
-      model=await post('/api/inventory-port',body);
+      model=recovered?await confirmRun():['sample','check','deliver'].includes(action)?
+        await runRequest(body):await post('/api/inventory-port',body);
       if (disposed) return;
-      if (!['open','train'].includes(action)) store(null);
-      const last=model.attempts.at(-1);
-      const message=action==='save'?'草稿已同步。':action==='open'||action==='train'?'':last?.deliveryError||
+      if (!['open','train','retry'].includes(action)) store(null);
+      const last=model.attempt;
+      const message=recovered?(last?.deliveryError||'已恢复上次运行。'):
+        action==='save'?'草稿已同步。':action==='open'||action==='train'?'':last?.deliveryError||
         (model.commit?'已创建 Git 提交。':last?.runtime!=='ready'?'Python 需要先通过设备预检。':'本次运行已记录。');
       draw(message);
     } catch (error) {

@@ -4,6 +4,9 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
 const json=value=>JSON.stringify(value);
 const ops={reserve:'预留',release:'撤销',stock:'查看库存'};
 const kinds={sample:'公开样例',custom:'自建反例',rerun:'提交重跑'};
+const diagnostics={'runtime-unsupported':'Python 版本低于任务要求','runtime-unavailable':'Python 无法启动',
+  'process-error':'执行进程返回错误',timeout:'执行超时',interrupted:'执行中断',
+  'invalid-trace':'响应记录不完整'};
 const blankStep=()=>({operation:'stock',order:'',goods:'[]',status:'',stock:''});
 const blankCase=()=>({title:'',initial:'{}',steps:[blankStep()]});
 
@@ -29,7 +32,7 @@ function scenarioOf(draft) {
   }))};
 }
 
-export function createInventoryPortDebug({post,getContext,onState,onLocate,deviceStore,storageKey}) {
+export function createInventoryPortDebug({post,runRequest,getContext,onState,onLocate,deviceStore,storageKey}) {
   const root=document.createElement('section');
   root.id='port-debug';
   root.className='panel below-body club-body port-panel port-debug';
@@ -42,6 +45,7 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
     }
   } catch {}
   const selected=new Set();
+  let includeLogs=false;
   function rememberDraft() {
     try {deviceStore.setItem(storageKey,JSON.stringify({caseId,caseVersion,draft}));} catch {}
   }
@@ -103,6 +107,15 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
         <h3>${escape(run.scenario.title)} · ${kinds[run.kind]}</h3>
         <p>草稿版本 <code>${escape(run.revision.slice(0,12))}</code>${run.scenario.version?' · 反例版本 '+run.scenario.version:''}
           ${run.commit?` · Python 提交 <code>${escape(run.commit.slice(0,12))}</code>`:''}</p>
+        ${run.execution?`<p>JavaScript 对照 <code>${escape(run.sourceCommit?.slice(0,12))}</code>
+          ${[['js','Node.js'],['python','Python']].map(([key,label])=>run.execution[key].version?
+            ` · ${label} ${escape(run.execution[key].version)}${run.execution[key].elapsedMs==null?'':' · '+run.execution[key].elapsedMs+' ms'}`:'').join('')}</p>`:''}
+        ${[['js','JavaScript'],['python','Python']].map(([key,label])=>{
+          const index=run.mismatch?.[key];
+          const issue=diagnostics[run.diagnostics?.[key]];
+          return (issue?`<p>${label} · ${issue}</p>`:'')+
+            (Number.isInteger(index)&&index>=0?`<button data-replay-to="${index}">${label} 首个差异 · 第 ${index+1} 步</button>`:'');
+        }).join('')}
         ${run.location?`<p>Python 错误 · ${escape(run.location.file)} 第 ${run.location.line} 行
           ${isCurrent()?'<button type="button" data-port-locate>跳到代码</button>':''}</p>`:''}
         <div class="actions"><button data-replay="-1" ${stepIndex===0?'disabled':''}>上一步</button>
@@ -115,12 +128,20 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
           <div><dt>Python 响应</dt><dd>${readResponse(run.python?.[stepIndex])}</dd></div>
         </dl>
         <p>最近实际查询库存 · JavaScript ${previousStock(run.js)} · Python ${previousStock(run.python)}</p>
+        ${[['js','JavaScript'],['python','Python']].map(([key,label])=>{
+          const logs=run.logs?.[key];
+          return logs&&(logs.stdout||logs.stderr||logs.truncated)?`<details><summary>${label} 调试输出</summary>
+            ${logs.stdout?`<p>标准输出</p><pre class="port-run-log">${escape(logs.stdout)}</pre>`:''}
+            ${logs.stderr?`<p>标准错误</p><pre class="port-run-log">${escape(logs.stderr)}</pre>`:''}
+            ${logs.truncated?'<p>日志已达到保留上限。</p>':''}</details>`:'';
+        }).join('')}
       </section>`:''}
       ${visible.length?`<details data-run-export ${root.querySelector('[data-run-export]')?.open?'open':''}><summary>选择运行记录导出</summary>
         <fieldset class="club-fields"><legend>运行记录（已选 ${selected.size} 条）</legend>
           ${visible.slice().reverse().map(entry=>`<label><input type="checkbox" data-export-run="${escape(entry.id)}" ${selected.has(entry.id)?'checked':''}>
             ${escape(entry.title)} · ${kinds[entry.kind]} · ${escape(entry.revision.slice(0,8))}</label>`).join('')}
-        </fieldset><button data-export-records ${selected.size?'':'disabled'}>导出选定记录 JSON</button></details>`:''}
+        </fieldset><label><input type="checkbox" data-export-logs ${includeLogs?'checked':''}> 包含调试输出</label>
+        <button data-export-records ${selected.size?'':'disabled'}>导出选定记录 JSON</button></details>`:''}
       <p data-port-debug-status role="status">${escape(message)}</p>`;
     bind();
   }
@@ -175,7 +196,7 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
     if (runCase) runCase.onclick=()=>execute(()=>{
       const item=currentCase(),context=getContext();
       if (!model.commit&&context.edited) throw new Error('请先同步当前代码草稿。');
-      return send({action:model.commit?'case-rerun':'case-run',caseId:item.id,version:caseVersion,
+      return runRequest({action:model.commit?'case-rerun':'case-run',caseId:item.id,version:caseVersion,
         commit:root.querySelector('#port-rerun-commit')?.value,revision:context.revision});
     },'运行已记录。');
     const runFilter=root.querySelector('#port-run-filter');
@@ -191,6 +212,10 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
       draw();(root.querySelector('[data-replay="'+direction+'"]:not(:disabled)')||
         root.querySelector('[data-replay]:not(:disabled)'))?.focus();
     };
+    for (const button of root.querySelectorAll('[data-replay-to]')) button.onclick=()=>{
+      stepIndex=Number(button.dataset.replayTo);draw();
+      root.querySelector('[data-replay-to="'+stepIndex+'"]')?.focus();
+    };
     const locator=root.querySelector('[data-port-locate]');
     if (locator) locator.onclick=()=>{
       if (isCurrent()) onLocate(run.location);
@@ -202,8 +227,10 @@ export function createInventoryPortDebug({post,getContext,onState,onLocate,devic
       const id=checkbox.dataset.exportRun;draw();root.querySelector('[data-export-run="'+CSS.escape(id)+'"]')?.focus();
     };
     const exportButton=root.querySelector('[data-export-records]');
+    const logsChoice=root.querySelector('[data-export-logs]');
+    if (logsChoice) logsChoice.onchange=()=>{includeLogs=logsChoice.checked;};
     if (exportButton) exportButton.onclick=()=>execute(async()=>{
-      const evidence=await send({action:'debug-export',runIds:[...selected]});
+      const evidence=await send({action:'debug-export',runIds:[...selected],includeLogs});
       const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
       const link=document.createElement('a');
       link.href=url;link.download='devlabs-inventory-debug.json';link.click();

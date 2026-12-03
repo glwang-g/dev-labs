@@ -417,6 +417,7 @@ function todo() {
       <a href="#todo-assignments">指定补练（${assignments.length}）</a>
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
       <a href="#todo-practice-journey">工程练习续学</a>
+      <a href="#todo-practice-deliveries">工程交付</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
@@ -461,6 +462,16 @@ function todo() {
       <ul class="learning-list" data-practice-overview></ul>
       <button data-practice-export>下载续学进度 JSON</button>
     </section>
+    <section id="todo-practice-deliveries" class="panel below-body teaching-section club-body">
+      <h2>订单工程交付</h2>
+      <form class="actions" data-practice-delivery-search>
+        <label class="field-label">练习名或提交号<input class="text-field" name="query" type="search"></label>
+        <button type="submit">检索交付</button>
+      </form>
+      <p data-practice-delivery-status role="status">正在读取交付…</p>
+      <ul class="learning-list" data-practice-delivery-list></ul>
+      <div data-practice-delivery-detail></div>
+    </section>
     <section id="todo-order-launch" class="panel below-body teaching-section club-body">
       <h2>订单服务启动配置</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
@@ -493,6 +504,12 @@ function practiceActionLabel({next,labs=[]}) {
   if(next.id==='scheduled'&&next.dueAt)return title+' · '+projectDueText(next.dueAt,'scheduled');
   return lab?title+' · '+lab.title:title;
 }
+function downloadPracticeJson(snapshot,filename) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)+'\n'],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;link.download=filename;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function bindPracticeOverview(section) {
   const status=section.querySelector('[data-practice-status]');
   const list=section.querySelector('[data-practice-overview]');
@@ -515,14 +532,91 @@ function bindPracticeOverview(section) {
     try{
       const snapshot=await request('/api/practice-journey?export=1');
       if(!section.isConnected)return;
-      const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)+'\n'],{type:'application/json'}));
-      const link=document.createElement('a');
-      link.href=url;link.download='devlabs-practice-journey.json';link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      downloadPracticeJson(snapshot,'devlabs-practice-journey.json');
     }catch(error){if(section.isConnected)toast(error.message);}
   };
   refresh();
   return refresh;
+}
+function bindPracticeDeliveries(section) {
+  const endpoint='/api/practice-deliveries';
+  const form=section.querySelector('form');
+  const status=section.querySelector('[data-practice-delivery-status]');
+  const list=section.querySelector('[data-practice-delivery-list]');
+  const detail=section.querySelector('[data-practice-delivery-detail]');
+  const integrityLabels={verified:'提交与验收摘要一致',bound:'已有验收回执','receipt-missing':'验收回执缺失',
+    'receipt-mismatch':'验收回执不一致','repository-missing':'练习仓库缺失','commit-missing':'Git 提交缺失',
+    'outside-baseline':'提交不属于练习基线','changed-support':'交付改动了支持文件','source-mismatch':'代码与验收摘要不一致',
+    unavailable:'暂时无法核验'};
+  const reviewLabels={passed:'通过',failed:'未通过',unavailable:'未取得完整结果'};
+  let searchVersion=0,detailVersion=0;
+  const get=(values)=>request(endpoint+'?'+new URLSearchParams(values));
+  async function show(id,track){
+    const version=++detailVersion;
+    detail.textContent='正在读取交付详情…';
+    try{
+      const [report,related]=await Promise.all([get({delivery:id}),get({track})]);
+      if(!section.isConnected||version!==detailVersion)return;
+      const {delivery,integrity,reviews}=report;
+      const others=related.items.filter(item=>item.id!==id);
+      detail.innerHTML=`<h3>${esc(delivery.title)}</h3><p><code>${esc(delivery.commit)}</code></p>
+        <p>${esc(integrityLabels[integrity.status])}</p>
+        ${integrity.diff?`<details><summary>查看相对基线的差异</summary><pre class="terminal">${esc(integrity.diff)}</pre></details>`:''}
+        ${others.length?`<label class="field-label">对照同一练习的交付<select class="text-field" data-practice-compare>
+          <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
+          <div data-practice-comparison></div>`:''}
+        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}</li>`).join('')}</ul>`:''}
+        <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button>':''}
+          <button data-practice-delivery-export>下载交付详情 JSON</button></div><p data-practice-review-status role="status"></p>`;
+      const compare=detail.querySelector('[data-practice-compare]');
+      if(compare)compare.onchange=async()=>{
+        const output=detail.querySelector('[data-practice-comparison]');
+        const selected=compare.value;
+        if(!selected){output.replaceChildren();return;}
+        output.textContent='正在比较…';
+        try{
+          const {comparison}=await get({delivery:id,compare:selected});
+          if(!output.isConnected||compare.value!==selected)return;
+          if(comparison.diff){
+            const pre=document.createElement('pre');
+            pre.className='terminal';pre.textContent=comparison.diff;output.replaceChildren(pre);
+          }else output.textContent=comparison.diff===''?'这两次交付的代码一致。':
+            [comparison.left,comparison.right].map(key=>integrityLabels[key]).join(' · ');
+        }catch(error){if(output.isConnected&&compare.value===selected)output.textContent=error.message;}
+      };
+      detail.querySelector('[data-practice-delivery-export]').onclick=()=>downloadPracticeJson(report,'devlabs-order-delivery.json');
+      const reverify=detail.querySelector('[data-practice-reverify]');
+      if(reverify)reverify.onclick=async()=>{
+        const feedback=detail.querySelector('[data-practice-review-status]');
+        reverify.disabled=true;feedback.textContent='正在复验已登记的提交…';
+        try{
+          await request(endpoint,{action:'reverify',delivery:id});
+          if(version===detailVersion&&section.isConnected)await show(id,track);
+        }catch(error){if(feedback.isConnected)feedback.textContent=error.message;}
+        finally{reverify.disabled=false;}
+      };
+    }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}
+  }
+  async function search(){
+    const version=++searchVersion;
+    status.textContent='正在读取交付…';
+    try{
+      const {items,unavailable}=await get({q:new FormData(form).get('query')});
+      if(!section.isConnected||version!==searchVersion)return;
+      status.textContent=(items.length?'找到 '+items.length+' 条交付。':'没有匹配的交付。')+
+        (unavailable.length?' 部分练习记录暂时无法读取。':'');
+      list.innerHTML=items.map((item,index)=>`<li><div><strong>${esc(item.title)}</strong>
+        <p><code>${esc(item.commit.slice(0,12))}</code> · ${esc(integrityLabels[item.status])}</p></div>
+        <button data-practice-delivery-index="${index}">查看交付</button></li>`).join('');
+      list.querySelectorAll('button').forEach((button,index)=>{
+        const {id,track}=items[index];
+        button.onclick=()=>show(id,track);
+      });
+    }catch(error){if(section.isConnected&&version===searchVersion)status.textContent=error.message;}
+  }
+  form.onsubmit=event=>{event.preventDefault();search();};
+  search();
+  return search;
 }
 function bindPracticeTrack(launch,track,refreshOverview) {
   const launchStatus=launch.querySelector('[data-launch-status]');
@@ -591,8 +685,9 @@ function bindTodoProjects() {
   const section=$('#todo-projects');
   const filter=$('#todo-project-filter');
   const refreshPractice=bindPracticeOverview($('#todo-practice-journey'));
+  const refreshDeliveries=bindPracticeDeliveries($('#todo-practice-deliveries'));
   for(const track of ['order-launch','order-api','order-file','order-trace','order-write']){
-    bindPracticeTrack($('#todo-'+track),track,refreshPractice);
+    bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();refreshDeliveries();});
   }
   const matches=$('#todo-project-match');
   function applyFilter() {

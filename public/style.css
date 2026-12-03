@@ -199,4 +199,4 @@
 .evidence-comparison dd { margin:.3rem 0 0; }
 @media (max-width:480px) { .evidence-comparison { grid-template-columns:minmax(0,1fr); } }
 [data-portfolio-group][hidden], [data-portfolio-kind][hidden] { display:none; }
-#todo-order-launch code,#todo-order-api code,#todo-order-file code,#todo-order-trace code,#todo-order-write code{overflow-wrap:anywhere}
+#todo-order-launch code,#todo-order-api code,#todo-order-file code,#todo-order-trace code,#todo-order-write code,#todo-practice-deliveries code{overflow-wrap:anywhere}

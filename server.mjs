@@ -27,6 +27,7 @@ import {orderWriteEvidence} from './lib/order-write-evidence.mjs';
 import {orderWriteWorkspace} from './lib/order-write-workspace.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {summarizeOrderRegression} from './lib/order-regression.mjs';
+import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -206,6 +207,7 @@ async function practiceProgressForJourney(track,progress){
  const regression=await summarizeOrderRegression(current.directory).catch(()=>({unavailable:true}));
  return {...current,regression};
 }
+const practiceDeliveries=createPracticeDeliveryService(track=>practiceProgress(practiceTracks['/api/'+track]));
 
 async function handle(req, res, url, principal) {
     try {
@@ -218,6 +220,12 @@ async function handle(req, res, url, principal) {
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
       if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
       const practiceTrack=Object.hasOwn(practiceTracks,url.pathname)?practiceTracks[url.pathname]:null;
+      if(req.method==='GET'&&url.pathname==='/api/practice-deliveries'){
+        const selected=url.searchParams.get('delivery');
+        const compare=url.searchParams.get('compare');
+        if(selected)return json(res,200,compare?await practiceDeliveries.compare(selected,compare):await practiceDeliveries.detail(selected));
+        return json(res,200,await practiceDeliveries.list({track:url.searchParams.get('track'),query:url.searchParams.get('q')}));
+      }
       if (req.method==='GET'&&url.pathname==='/api/practice-journey'){
         const items=await collectPracticeJourney(track=>practiceProgressForJourney(track));
         if(url.searchParams.get('export')==='1'){
@@ -275,6 +283,10 @@ async function handle(req, res, url, principal) {
         busy = true;
         try {
           const body = await bodyOf(req);
+          if(url.pathname==='/api/practice-deliveries'){
+            if(body.action!=='reverify'||!practiceAllowed())return json(res,403,{error:'完成 S2 阶段考核后可复验工程交付。'});
+            return json(res,200,{review:await practiceDeliveries.reverify(body.delivery)});
+          }
           if (practiceTrack) {
             if(body.action!=='prepare'||!practiceAllowed())return json(res,403,{error:'完成 S2 阶段考核后可开始工程练习。'});
             const current=await practiceProgress(practiceTrack);

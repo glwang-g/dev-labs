@@ -1,0 +1,167 @@
+const modeLabels={training:'训练验证',assessment:'独立验收',retention:'延迟复测'};
+const statusLabels={passed:'通过',failed:'未通过',unknown:'未知'};
+const differenceLabels={improved:'由未通过转为通过',regressed:'由通过转为未通过',added:'本次新增检查',
+ 'not-checked':'本次未检查',unchanged:'结果相同'};
+const dateLabel=value=>new Date(value).toLocaleString('zh-CN');
+
+export function practiceRunMarkup(){
+ return `<section id="todo-practice-runs" class="panel below-body teaching-section club-body">
+   <h2>工程验收记录</h2>
+   <form class="actions">
+    <label class="field-label">练习<select class="text-field" name="track"><option value="">全部练习</option></select></label>
+    <label class="field-label">Lab<select class="text-field" name="lab"><option value="">全部 Lab</option></select></label>
+    <label class="field-label">类型<select class="text-field" name="mode">
+     <option value="">全部类型</option><option value="training">训练验证</option><option value="assessment">独立验收</option><option value="retention">延迟复测</option>
+    </select></label>
+    <label class="field-label">结果<select class="text-field" name="status">
+     <option value="">全部结果</option><option value="passed">通过</option><option value="failed">未通过</option><option value="unknown">未知</option>
+    </select></label>
+    <label class="field-label">开始日期<input class="text-field" name="from" type="date"></label>
+    <label class="field-label">结束日期<input class="text-field" name="until" type="date"></label>
+    <button type="submit">查询验收记录</button>
+   </form>
+   <p role="status" data-run-status>正在读取验收记录…</p>
+   <ul class="learning-list" data-run-list></ul>
+   <div class="actions">
+    <button data-run-more hidden>加载更多记录</button>
+    <button data-run-compare disabled>对照所选记录</button>
+    <button data-run-export disabled>下载所选记录 JSON</button>
+   </div>
+   <div data-run-detail></div>
+  </section>`;
+}
+
+export function bindPracticeRunJournal(section,{request,escape:esc,download,openDelivery}){
+ const form=section.querySelector('form');
+ const status=section.querySelector('[data-run-status]');
+ const list=section.querySelector('[data-run-list]');
+ const more=section.querySelector('[data-run-more]');
+ const compare=section.querySelector('[data-run-compare]');
+ const exportButton=section.querySelector('[data-run-export]');
+ const detail=section.querySelector('[data-run-detail]');
+ const tracks=form.elements.namedItem('track');
+ const labs=form.elements.namedItem('lab');
+ const selected=new Map();
+ const endpoint='/api/practice-runs?';
+ const get=params=>request(endpoint+new URLSearchParams(params));
+ let entries=[],catalog=[],cursor=null,filters,searchVersion=0,detailVersion=0;
+ const appendOption=(select,value,label)=>select.append(new Option(label,value));
+
+ function refreshLabs(){
+  const previous=labs.value;
+  labs.replaceChildren(new Option('全部 Lab',''));
+  const applicable=catalog.find(track=>track.id===tracks.value)?.labs??[];
+  for(const lab of applicable)appendOption(labs,lab.id,lab.title);
+  if(applicable.some(lab=>lab.id===previous))labs.value=previous;
+ }
+ tracks.onchange=refreshLabs;
+
+ function reconcileSelection(){
+  const [first,second]=selected.values();
+  const compatible=Boolean(second&&first.lab&&first.track===second.track&&first.mode===second.mode&&first.lab===second.lab);
+  compare.disabled=!compatible;
+  exportButton.disabled=!selected.size;
+  for(const checkbox of list.querySelectorAll('input')){
+   checkbox.disabled=selected.size===2&&!selected.has(checkbox.value);
+  }
+ }
+
+ function renderList(){
+  list.innerHTML=entries.map((entry,index)=>`<li><div>
+   <label><input type="checkbox" value="${esc(entry.id)}"${selected.has(entry.id)?' checked':''}>
+   <strong>${esc(entry.labTitle??entry.title)} · ${esc(modeLabels[entry.mode])}</strong></label>
+   <p>${esc(entry.title)} · ${esc(dateLabel(entry.at))} · ${esc(statusLabels[entry.status])}${entry.total?` · ${entry.passed}/${entry.total}`:''}</p></div>
+   <button data-run-index="${index}">查看验收</button></li>`).join('');
+  list.querySelectorAll('li').forEach((item,index)=>{
+   const entry=entries[index];
+   const checkbox=item.querySelector('input');
+   checkbox.onchange=()=>{
+    if(checkbox.checked)selected.set(entry.id,entry);
+    else selected.delete(entry.id);
+    reconcileSelection();
+   };
+   item.querySelector('button').onclick=()=>show(entry.id);
+  });
+  reconcileSelection();
+ }
+
+ async function show(id){
+  const version=++detailVersion;
+  detail.textContent='正在读取验收详情…';
+  try{
+   const {entry,remedies}=await get({record:id});
+   if(!section.isConnected||version!==detailVersion)return;
+   const commit=entry.commit?`<p>${entry.committed?'已保存提交':'验证时的基准提交 · 草稿另行记录'} <code>${esc(entry.commit)}</code></p>`:'';
+   detail.innerHTML=`<h3>${esc(entry.labTitle??entry.title)} · ${esc(modeLabels[entry.mode])}</h3>
+    <p>${esc(statusLabels[entry.status])} · ${esc(dateLabel(entry.at))}</p>${commit}
+    ${entry.checks.length?`<ul>${entry.checks.map(check=>`<li><code>${esc(check.rule)}</code> · ${esc(statusLabels[check.status])}</li>`).join('')}</ul>`:'<p>这条记录没有检查明细。</p>'}
+    ${remedies.length?`<h4>匹配补练</h4><ul>${remedies.map(item=>`<li>${esc(item.task)}${item.success?' '+esc(item.success):''}</li>`).join('')}</ul>`:''}
+    ${entry.deliveryId?'<button data-run-delivery>查看绑定的 Git 交付</button>':''}`;
+   const delivery=detail.querySelector('[data-run-delivery]');
+   if(delivery)delivery.onclick=()=>openDelivery(entry.deliveryId,entry.track);
+  }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}
+ }
+
+ compare.onclick=async()=>{
+  const version=++detailVersion;
+  detail.textContent='正在对照验收记录…';
+  const ids=[...selected.values()].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).map(item=>['compare',item.id]);
+  try{
+   const result=await get(ids);
+   if(!section.isConnected||version!==detailVersion)return;
+   const {before,after,changes}=result;
+   detail.innerHTML=`<h3>规则结果对照</h3><p>${esc(dateLabel(before.at))} 至 ${esc(dateLabel(after.at))}</p>
+    ${changes.length?`<ul>${changes.map(change=>`<li><code>${esc(change.rule)}</code> · ${esc(differenceLabels[change.change])}</li>`).join('')}</ul>`:'<p>所选记录没有可对照的检查明细。</p>'}
+    <button data-run-compare-export>下载对照 JSON</button>`;
+   detail.querySelector('[data-run-compare-export]').onclick=()=>download(result,'devlabs-engineering-run-comparison.json');
+  }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}
+ };
+
+ exportButton.onclick=async()=>{
+  try{
+   const result=await get([...selected.keys()].map(id=>['export',id]));
+   if(section.isConnected)download(result,'devlabs-engineering-runs.json');
+  }catch(error){if(section.isConnected)status.textContent=error.message;}
+ };
+
+ async function search(append=false){
+  const version=++searchVersion;
+  if(!append){
+   ++detailVersion;
+   detail.replaceChildren();
+   selected.clear();
+   filters=new URLSearchParams();
+   for(const [name,value] of new FormData(form)){
+    if(!value)continue;
+    if(name==='from'||name==='until'){
+     const date=new Date(value+'T00:00:00');
+     if(name==='until')date.setDate(date.getDate()+1);
+     filters.set(name,date.toISOString());
+    }else filters.set(name,value);
+   }
+  }
+  more.disabled=true;
+  status.textContent='正在读取验收记录…';
+  try{
+   const params=new URLSearchParams(filters);
+   if(append&&cursor)params.set('cursor',cursor);
+   const result=await get(params);
+   if(!section.isConnected||version!==searchVersion)return;
+   if(!catalog.length){
+    catalog=result.tracks;
+    for(const track of catalog)appendOption(tracks,track.id,track.title);
+    refreshLabs();
+   }
+   entries=append?[...entries,...result.entries]:result.entries;
+   cursor=result.nextCursor;
+   more.hidden=!cursor;
+   status.textContent='共 '+result.total+' 条记录。'+(result.unavailable.length?' 部分练习记录暂时无法读取。':'');
+   renderList();
+  }catch(error){if(section.isConnected&&version===searchVersion)status.textContent=error.message;}
+  finally{if(version===searchVersion)more.disabled=false;}
+ }
+ form.onsubmit=event=>{event.preventDefault();search();};
+ more.onclick=()=>search(true);
+ search();
+ return search;
+}

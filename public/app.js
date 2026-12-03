@@ -6,6 +6,7 @@ import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
 import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
+import {bindPracticeRunJournal,practiceRunMarkup} from './practice-run-journal.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
@@ -418,6 +419,7 @@ function todo() {
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
       <a href="#todo-practice-journey">工程练习续学</a>
       <a href="#todo-practice-deliveries">工程交付</a>
+      <a href="#todo-practice-runs">工程验收记录</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
@@ -472,6 +474,7 @@ function todo() {
       <ul class="learning-list" data-practice-delivery-list></ul>
       <div data-practice-delivery-detail></div>
     </section>
+    ${practiceRunMarkup()}
     <section id="todo-order-launch" class="panel below-body teaching-section club-body">
       <h2>订单服务启动配置</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
@@ -620,7 +623,7 @@ function bindPracticeDeliveries(section) {
   }
   form.onsubmit=event=>{event.preventDefault();search();};
   search();
-  return search;
+  return {search,show};
 }
 function bindPracticeTrack(launch,track,refreshOverview) {
   const launchStatus=launch.querySelector('[data-launch-status]');
@@ -689,9 +692,14 @@ function bindTodoProjects() {
   const section=$('#todo-projects');
   const filter=$('#todo-project-filter');
   const refreshPractice=bindPracticeOverview($('#todo-practice-journey'));
-  const refreshDeliveries=bindPracticeDeliveries($('#todo-practice-deliveries'));
+  const deliverySection=$('#todo-practice-deliveries');
+  const deliveries=bindPracticeDeliveries(deliverySection);
+  const refreshRuns=bindPracticeRunJournal($('#todo-practice-runs'),{
+    request,escape:esc,download:downloadPracticeJson,
+    openDelivery:(id,track)=>{deliverySection.scrollIntoView();deliveries.show(id,track);}
+  });
   for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle']){
-    bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();refreshDeliveries();});
+    bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();deliveries.search();refreshRuns();});
   }
   const matches=$('#todo-project-match');
   function applyFilter() {

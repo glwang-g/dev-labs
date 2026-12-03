@@ -416,7 +416,7 @@ function todo() {
       <a href="#todo-study">学习现场（${started.length+Number(Boolean(pendingExam))}）</a>
       <a href="#todo-assignments">指定补练（${assignments.length}）</a>
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
-      <a href="#todo-order-launch">启动配置</a><a href="#todo-order-api">API 兼容迁移</a>
+      <a href="#todo-order-launch">启动配置</a><a href="#todo-order-api">API 兼容迁移</a><a href="#todo-order-file">文件迁移</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
       ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
@@ -462,6 +462,10 @@ function todo() {
     </section>
     <section id="todo-order-api" class="panel below-body teaching-section club-body">
       <h2>订单 API 兼容迁移</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
+    </section>
+    <section id="todo-order-file" class="panel below-body teaching-section club-body">
+      <h2>订单文件迁移与恢复</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
     </section>`;
 }
@@ -514,6 +518,7 @@ function bindTodoProjects() {
   const filter=$('#todo-project-filter');
   bindPracticeTrack($('#todo-order-launch'),'order-launch','config');
   bindPracticeTrack($('#todo-order-api'),'order-api','pagination');
+  bindPracticeTrack($('#todo-order-file'),'order-file','read');
   const matches=$('#todo-project-match');
   function applyFilter() {
     let count=0;

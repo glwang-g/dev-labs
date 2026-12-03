@@ -37,6 +37,10 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 迁移 Lab 可用 `assess Lab目录` 对已保存的提交进行独立验收，七天后用 `retest Lab目录` 复测。用 `deliver Lab目录` 登记通过独立验收的同一提交，用 `evidence 仓库根目录` 回看验证、复测和交付记录。
 
+通过 S2 阶段考核后，学习待办也可创建「订单文件迁移与恢复」练习仓库。用 `node tools/order-file.mjs labs` 查看任务，用 `lab 仓库根目录 read` 打开第一个 Git 工作树，后续标识为 `migrate` 和 `recover`。练习从兼容旧数组和新版有序索引开始，随后实现只读预览、按 SHA-256 守护的迁移、原子切换和恢复。实际 HTTP 用于验证迁移前后的读取结果。
+
+在 Lab 工作树内运行 `node start.mjs preview` 获取源版本摘要。随后可用 `node start.mjs migrate 当前摘要` 迁移，用 `node start.mjs restore 当前摘要 备份摘要` 恢复。迁移与恢复命令共用写锁，写入失败时保留仍可读取的版本。用 `node tools/order-file.mjs save Lab目录` 留存代码草稿，`verify` 运行训练检查，`practice` 查看与失败规则匹配的补练。最后一个 Lab 支持 `assess`、七天后的 `retest`、`deliver` 和 `evidence`。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

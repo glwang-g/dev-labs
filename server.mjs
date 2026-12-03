@@ -19,6 +19,8 @@ import {launchEvidence} from './lib/order-launch-evidence.mjs';
 import {prepareLaunchRepository} from './lib/order-launch-workspace.mjs';
 import {orderApiEvidence} from './lib/order-api-evidence.mjs';
 import {orderApiWorkspace} from './lib/order-api-workspace.mjs';
+import {orderFileEvidence} from './lib/order-file-evidence.mjs';
+import {orderFileWorkspace} from './lib/order-file-workspace.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -177,7 +179,8 @@ const handleInventoryPort = createInventoryPort({directory:path.join(DATA,'inven
 const readProjectEvidence=createProjectEvidence({directory:DATA,command:runCommand});
 const practiceTracks={
   '/api/order-launch':{directory:path.join(DATA,'order-launch'),read:launchEvidence,prepare:prepareLaunchRepository},
-  '/api/order-api':{directory:path.join(DATA,'order-api'),read:orderApiEvidence.read,prepare:orderApiWorkspace.prepare}
+  '/api/order-api':{directory:path.join(DATA,'order-api'),read:orderApiEvidence.read,prepare:orderApiWorkspace.prepare},
+  '/api/order-file':{directory:path.join(DATA,'order-file'),read:orderFileEvidence.read,prepare:orderFileWorkspace.prepare}
 };
 const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
 async function practiceProgress({directory,read}){

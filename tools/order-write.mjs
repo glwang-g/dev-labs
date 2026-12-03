@@ -2,6 +2,7 @@ import path from 'node:path';
 import {orderWriteEvidence} from '../lib/order-write-evidence.mjs';
 import {orderWriteWorkspace} from '../lib/order-write-workspace.mjs';
 import {orderWriteLabs,orderWritePractice} from '../lib/curriculum.mjs';
+import {interruptedPractice,practiceRuntimeDiagnostic} from '../lib/practice-runtime-diagnostic.mjs';
 
 const usage='用法：node tools/order-write.mjs labs | prepare|save|verify|practice|assess|retest|deliver|evidence 练习目录 | lab 根目录 Lab标识';
 const [action,target,lab,...extra]=process.argv.slice(2);
@@ -25,7 +26,8 @@ try {
    const {records}=await orderWriteEvidence.read(directory);
    const {lab}=await orderWriteWorkspace.inspectDraft(directory);
    const previous=records.findLast(entry=>entry.mode==='training'&&entry.lab===lab);
-   result={lab,exercises:(previous?.checks||[]).filter(check=>!check.passed)
+   result=interruptedPractice(previous)?{lab,retry:'verify',exercises:[],
+    diagnostic:practiceRuntimeDiagnostic(previous.diagnostic.reason)}:{lab,exercises:(previous?.checks||[]).filter(check=>!check.passed)
     .map(({rule})=>({rule,task:orderWritePractice[rule]}))};
   }else if(action==='evidence'){
    const {records,dueAt,available}=await orderWriteEvidence.read(directory);

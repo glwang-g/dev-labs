@@ -52,7 +52,8 @@ export function bindPracticeCapabilities(section,{request,escape:esc,download,op
     const summary=phase.observed?`${phase.observed} 项已观察 · ${phase.passed} 通过 · ${phase.failed} 未通过`:
      unreadableTracks.length?'已读取的记录暂无规则证据':'暂无规则证据';
     const missing=phase.missingDetail?` · ${phase.missingDetail} 次验收缺少检查明细`:'';
-    return `<h3>${esc(stages[key])}</h3><p>${esc(summary+missing)}</p>
+    const interrupted=phase.interrupted?` · ${phase.interrupted} 次运行未完成`:'';
+    return `<h3>${esc(stages[key])}</h3><p>${esc(summary+missing+interrupted)}</p>
     ${phase.observed?`<ul class="learning-list">${phase.evidence.map(item=>`<li><div>
      <p><code>${esc(item.rule)}</code> · ${esc(outcomes[item.status])}${item.previousPassingRunId?' · 曾通过后未通过':''}</p>
      <p class="muted">${esc(tracks.get(item.track))} · 整次验收${esc(outcomes[item.runStatus])}</p></div>

@@ -2,6 +2,7 @@ import path from 'node:path';
 import {orderReconciliationEvidence} from '../lib/order-reconciliation-evidence.mjs';
 import {orderReconciliationWorkspace} from '../lib/order-reconciliation-workspace.mjs';
 import {orderReconciliationLabs,orderReconciliationPractice} from '../lib/curriculum.mjs';
+import {interruptedPractice,practiceRuntimeDiagnostic} from '../lib/practice-runtime-diagnostic.mjs';
 
 const usage='用法：node tools/order-reconciliation.mjs labs | prepare|save|verify|practice|assess|retest|deliver|evidence 练习目录 | lab 根目录 Lab标识';
 const [action,target,lab,...extra]=process.argv.slice(2);
@@ -25,7 +26,8 @@ try {
    const {records}=await orderReconciliationEvidence.read(directory);
    const {lab}=await orderReconciliationWorkspace.inspectDraft(directory);
    const previous=records.findLast(entry=>entry.mode==='training'&&entry.lab===lab);
-   result={lab,exercises:(previous?.checks||[]).filter(check=>!check.passed)
+   result=interruptedPractice(previous)?{lab,retry:'verify',exercises:[],
+    diagnostic:practiceRuntimeDiagnostic(previous.diagnostic.reason)}:{lab,exercises:(previous?.checks||[]).filter(check=>!check.passed)
     .map(({rule})=>({rule,task:orderReconciliationPractice[rule]}))};
   }else if(action==='evidence'){
    const {records,dueAt,available}=await orderReconciliationEvidence.read(directory);

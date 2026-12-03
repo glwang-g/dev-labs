@@ -1,6 +1,6 @@
 const statusNames={locked:'完成 S2 阶段考核后开放',error:'状态暂时无法读取',prerequisite:'建议先完成前置',
  available:'可开始',active:'进行中',scheduled:'等待复测',complete:'已交付并通过复测'};
-const taskNames={prepare:'创建练习仓库',lab:'继续 Lab',practice:'查看匹配补练',
+const taskNames={prepare:'创建练习仓库',lab:'继续 Lab',practice:'查看匹配补练',verify:'重试训练验收',
  assess:'运行独立验收',deliver:'登记通过验收的 Git 提交',retest:'开始延迟复测',scheduled:'查看复测开放时间'};
 const prerequisiteNames={passed:'独立验收已通过',pending:'待通过独立验收',unknown:'暂时无法核对'};
 
@@ -30,7 +30,7 @@ export function bindPracticeRoute(section,{escape:esc,download}){
  let report;
 
  function task(item){
-  const label=taskNames[item.id];
+  const label=item.retry?(item.id==='assess'?'重试独立验收':'重试延迟复测'):taskNames[item.id];
   if(!label)return '';
   if(item.dueAt)return label+' · '+new Date(item.dueAt).toLocaleString('zh-CN');
   return item.labTitle?label+' · '+item.labTitle:label;

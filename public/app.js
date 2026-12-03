@@ -6,7 +6,7 @@ import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
 import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
-import {bindPracticeRunJournal,practiceRunMarkup} from './practice-run-journal.js';
+import {bindPracticeRunJournal,practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
 import {bindPracticeCapabilities,practiceCapabilitiesMarkup} from './practice-capabilities.js';
 import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
 import {apiFetch, session as accountSession} from './account-api.js';
@@ -515,13 +515,13 @@ function todo() {
     </section>`;
 }
 const practiceActionText={
-  locked:'完成 S2 阶段考核后开放',prepare:'创建练习仓库',lab:'继续 Lab',practice:'查看匹配补练',
+  locked:'完成 S2 阶段考核后开放',prepare:'创建练习仓库',lab:'继续 Lab',practice:'查看匹配补练',verify:'重试训练验收',
   assess:'保存最后一个 Lab 后运行独立验收',deliver:'登记已验收的 Git 提交',retest:'开始延迟复测',
   scheduled:'等待延迟复测',complete:'已交付并通过延迟复测',error:'暂时无法读取此练习'
 };
 function practiceActionLabel({next,labs=[]}) {
   const lab=labs.find(item=>item.id===next.lab);
-  const title=practiceActionText[next.id];
+  const title=next.retry?(next.id==='assess'?'重试独立验收':'重试延迟复测'):practiceActionText[next.id];
   if(next.id==='scheduled'&&next.dueAt)return title+' · '+projectDueText(next.dueAt,'scheduled');
   return lab?title+' · '+lab.title:title;
 }
@@ -587,7 +587,7 @@ function bindPracticeDeliveries(section) {
         ${others.length?`<label class="field-label">对照同一练习的交付<select class="text-field" data-practice-compare>
           <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
           <div data-practice-comparison></div>`:''}
-        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}</li>`).join('')}</ul>`:''}
+        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}${review.diagnostic?' · '+esc(practiceRuntimeText(review.diagnostic)):''}</li>`).join('')}</ul>`:''}
         <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button><button data-practice-package>下载便携交付包</button>':''}
           <button data-practice-delivery-export>下载交付详情 JSON</button></div><p data-practice-review-status role="status"></p>`;
       const compare=detail.querySelector('[data-practice-compare]');
@@ -680,7 +680,7 @@ function bindPracticeTrack(launch,track,refreshOverview) {
       if(progress.directory){
         const {labs,next,regression}=progress.journey;
         const labList=launchElement('ul','');
-        const labLabels={unstarted:'待练习',passed:'验证通过',failed:'最新验证未通过'};
+        const labLabels={unstarted:'待练习',passed:'验证通过',failed:'最新验证未通过',interrupted:'上次运行未完成'};
         for(const lab of labs)launchElement('li',lab.title+' · '+labLabels[lab.status]+
           (lab.everPassed&&lab.status==='failed'?' · 曾通过':''),labList);
         launchElement('p',practiceActionLabel(progress.journey));
@@ -701,7 +701,7 @@ function bindPracticeTrack(launch,track,refreshOverview) {
         if(progress.records.length){
           const history=launchElement('ul','');
           for(const row of progress.records.slice().reverse()){
-            const result=row.mode==='delivery'?'已登记':row.passed?'通过':'未通过';
+            const result=row.mode==='delivery'?'已登记':row.outcome==='interrupted'?'运行未完成':row.passed?'通过':'未通过';
             const item=launchElement('li',evidenceLabels[row.mode]+' · '+result+' · ',history);
             launchElement('code',row.commit,item);
           }

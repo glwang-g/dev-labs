@@ -1,8 +1,19 @@
 const modeLabels={training:'训练验证',assessment:'独立验收',retention:'延迟复测'};
-const statusLabels={passed:'通过',failed:'未通过',unknown:'未知'};
+const statusLabels={passed:'通过',failed:'未通过',interrupted:'运行未完成',unknown:'未知'};
 const differenceLabels={improved:'由未通过转为通过',regressed:'由通过转为未通过',added:'本次新增检查',
  'not-checked':'本次未检查',unchanged:'结果相同'};
 const dateLabel=value=>new Date(value).toLocaleString('zh-CN');
+const runtimeLabels={
+ 'submission-syntax':'提交的代码存在语法错误。',
+ 'service-start-timeout':'本机服务未在时限内发出启动回执，可以重试。',
+ 'service-start-exit':'本机服务在启动完成前退出，可以重试。',
+ 'service-ready-invalid':'本机服务的启动回执无效，可以重试。',
+ 'http-timeout':'本机请求超时，可以重试。',
+ 'http-unavailable':'未取得本机服务响应，可以重试。',
+ 'http-invalid-json':'服务响应不符合 JSON 契约。'
+};
+export const practiceRuntimeText=diagnostic=>Object.hasOwn(runtimeLabels,diagnostic?.reason)?
+ runtimeLabels[diagnostic.reason]:'';
 
 export function practiceRunMarkup(){
  return `<section id="todo-practice-runs" class="panel below-body teaching-section club-body">
@@ -14,7 +25,8 @@ export function practiceRunMarkup(){
      <option value="">全部类型</option><option value="training">训练验证</option><option value="assessment">独立验收</option><option value="retention">延迟复测</option>
     </select></label>
     <label class="field-label">结果<select class="text-field" name="status">
-     <option value="">全部结果</option><option value="passed">通过</option><option value="failed">未通过</option><option value="unknown">未知</option>
+     <option value="">全部结果</option><option value="passed">通过</option><option value="failed">未通过</option>
+     <option value="interrupted">运行未完成</option><option value="unknown">未知</option>
     </select></label>
     <label class="field-label">开始日期<input class="text-field" name="from" type="date"></label>
     <label class="field-label">结束日期<input class="text-field" name="until" type="date"></label>
@@ -58,7 +70,8 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
 
  function reconcileSelection(){
   const [first,second]=selected.values();
-  const compatible=Boolean(second&&first.lab&&first.track===second.track&&first.mode===second.mode&&first.lab===second.lab);
+  const compatible=Boolean(second&&first.lab&&first.track===second.track&&first.mode===second.mode&&first.lab===second.lab&&
+   first.status!=='interrupted'&&second.status!=='interrupted');
   compare.disabled=!compatible;
   exportButton.disabled=!selected.size;
   for(const checkbox of list.querySelectorAll('input')){
@@ -94,6 +107,7 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
    const commit=entry.commit?`<p>${entry.committed?'已保存提交':'验证时的基准提交 · 草稿另行记录'} <code>${esc(entry.commit)}</code></p>`:'';
    detail.innerHTML=`<h3>${esc(entry.labTitle??entry.title)} · ${esc(modeLabels[entry.mode])}</h3>
     <p>${esc(statusLabels[entry.status])} · ${esc(dateLabel(entry.at))}</p>${commit}
+    ${entry.diagnostic?`<p>${esc(practiceRuntimeText(entry.diagnostic))}</p>`:''}
     ${entry.checks.length?`<ul>${entry.checks.map(check=>`<li><code>${esc(check.rule)}</code> · ${esc(statusLabels[check.status])}</li>`).join('')}</ul>`:'<p>这条记录没有检查明细。</p>'}
     ${remedies.length?`<h4>匹配补练</h4><ul>${remedies.map(item=>`<li>${esc(item.task)}${item.success?' '+esc(item.success):''}</li>`).join('')}</ul>`:''}
     ${entry.deliveryId?'<button data-run-delivery>查看绑定的 Git 交付</button>':''}`;

@@ -75,12 +75,16 @@ test('batch CLI preserves separate evidence and rejects a solution that commits 
   }
   if(planned.status!==200)return {...planned,ledger};`);
  await fs.writeFile(path.join(middle,'batch.mjs'),writesPrefix);
- await assert.rejects(cli('verify',middle),error=>JSON.parse(error.stdout).checks.some(({rule,passed})=>rule==='no-partial-write'&&!passed));
+ await assert.rejects(cli('verify',middle),error=>{
+  const result=JSON.parse(error.stdout);
+  return result.outcome==='failed'&&!result.diagnostic&&result.checks.some(({rule,passed})=>rule==='no-partial-write'&&!passed);
+ });
  const final=(await cli('lab',root,'overlap')).directory;
  await fs.writeFile(path.join(final,'batch.mjs'),source);
  const saved=await cli('save',final);
  const qualification=await cli('assess',final);
  assert.equal(qualification.commit,saved.commit);
+ assert.equal(qualification.outcome,'passed');
  assert.ok(qualification.checks.some(({rule,passed})=>rule==='disjoint-batches'&&passed));
  const delivery=await cli('deliver',final);
  assert.equal(delivery.assessment,qualification.id);

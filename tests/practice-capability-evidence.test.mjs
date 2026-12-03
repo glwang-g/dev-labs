@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
- orderApiPractice,orderBatchPractice,orderFilePractice,orderLaunchPractice,orderLifecyclePractice,orderTracePractice,orderWritePractice
+ orderApiPractice,orderBatchPractice,orderFilePractice,orderLaunchPractice,orderLifecyclePractice,
+ orderReconciliationPractice,orderTracePractice,orderWritePractice
 } from '../lib/curriculum.mjs';
 import {collectPracticeCapabilityEvidence,practiceCapabilities,practiceCapabilityEvidence} from '../lib/practice-capability-evidence.mjs';
 
@@ -9,7 +10,7 @@ test('engineering capabilities refer to real named checks across all practices',
  const documented={
   'order-launch':orderLaunchPractice,'order-api':orderApiPractice,'order-file':orderFilePractice,
   'order-trace':orderTracePractice,'order-write':orderWritePractice,'order-lifecycle':orderLifecyclePractice,
-  'order-batch':orderBatchPractice
+  'order-batch':orderBatchPractice,'order-reconciliation':orderReconciliationPractice
  };
  assert.equal(practiceCapabilities.length,6);
  assert.deepEqual(new Set(practiceCapabilities.flatMap(item=>Object.keys(item.rules))),new Set(Object.keys(documented)));

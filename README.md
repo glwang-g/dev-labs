@@ -69,6 +69,8 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 通过 S2 阶段考核后可创建「订单批量变更」练习。使用 `node tools/order-batch.mjs lab 仓库根目录 preview` 打开第一个工作树，之后练习 `commit` 和 `overlap`。启动 `ORDERS_PORT=0 node start.mjs` 后，先向 `POST /batches/preview` 发送批次，再携预览摘要调用 `POST /batches/commit`。提交会检查当前版本并一次保存全部状态与事件。使用 `save`、`verify`、`practice`、`assess`、`retest`、`deliver` 和 `evidence` 分别完成留档、验证与交付。
 
+通过 S2 阶段考核后可创建「订单对账快照」练习。用 `node tools/order-reconciliation.mjs lab 仓库根目录 match` 开始分类差异，再进行 `summarize` 和 `persist`。启动 `ORDERS_PORT=0 node start.mjs` 后，使用 `GET /reconciliation/preview` 查看对账，`POST /reconciliation/report` 保存带双输入摘要的报告，`GET /reconciliation/latest` 回查报告并检查输入是否已变化。金额以分计算，输出以十进制整数文本保留精度。训练、独立验收、延迟复测与交付分别留档。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

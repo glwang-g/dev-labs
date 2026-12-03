@@ -29,6 +29,8 @@ import {orderLifecycleWorkspace} from './lib/order-lifecycle-workspace.mjs';
 import {orderLifecycleEvidence} from './lib/order-lifecycle-evidence.mjs';
 import {orderBatchWorkspace} from './lib/order-batch-workspace.mjs';
 import {orderBatchEvidence} from './lib/order-batch-evidence.mjs';
+import {orderReconciliationWorkspace} from './lib/order-reconciliation-workspace.mjs';
+import {orderReconciliationEvidence} from './lib/order-reconciliation-evidence.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
@@ -197,7 +199,8 @@ const practiceTracks={
   '/api/order-trace':{directory:path.join(DATA,'order-trace'),read:orderTraceEvidence.read,prepare:orderTraceWorkspace.prepare},
   '/api/order-write':{directory:path.join(DATA,'order-write'),read:orderWriteEvidence.read,prepare:orderWriteWorkspace.prepare},
   '/api/order-lifecycle':{directory:path.join(DATA,'order-lifecycle'),read:orderLifecycleEvidence.read,prepare:orderLifecycleWorkspace.prepare},
-  '/api/order-batch':{directory:path.join(DATA,'order-batch'),read:orderBatchEvidence.read,prepare:orderBatchWorkspace.prepare}
+  '/api/order-batch':{directory:path.join(DATA,'order-batch'),read:orderBatchEvidence.read,prepare:orderBatchWorkspace.prepare},
+  '/api/order-reconciliation':{directory:path.join(DATA,'order-reconciliation'),read:orderReconciliationEvidence.read,prepare:orderReconciliationWorkspace.prepare}
 };
 const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
 async function practiceProgress({directory,read}){

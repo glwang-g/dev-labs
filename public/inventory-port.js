@@ -1,6 +1,7 @@
 import {bindCodeEditor} from './code-editor.js';
 import {createInventoryPortDebug} from './inventory-port-debug.js';
 import {pendingRequest} from './pending-request.js';
+import {projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
@@ -22,6 +23,8 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
   const key='devlabs-inventory-port:'+projectPath;
   const pending=pendingRequest(key+':run');
   let model,backup,busy=false,disposed=false,sampleId,editors=[];
+  let assessmentTarget=new URLSearchParams(location.search).get('assessment');
+  if (!['transfer','delayed'].includes(assessmentTarget)) assessmentTarget=null;
   const debug=createInventoryPortDebug({post,runRequest,deviceStore,storageKey:key+':case',
     getContext:()=>({revision:model.revision,edited:Boolean(backup)}),
     onState:value=>{model=value;},
@@ -70,7 +73,7 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
     let value='[]';
     try {value=deviceStore.getItem(draftKey)??value;} catch {}
     root.innerHTML=`<section class="panel club-body port-panel">
-      <h1>${escape(active.title)}</h1><p>${escape(active.brief)}</p>
+      <h1 tabindex="-1">${escape(active.title)}</h1><p>${escape(active.brief)}</p>
       <p>初始库存 <code>${pretty(active.initial)}</code></p>
       <details><summary>JSON 请求格式</summary><ul>
         <li>预留 <code>{"operation":"reserve","order":"编号","goods":[{"sku":"商品","quantity":1}],"status":201}</code></li>
@@ -93,8 +96,13 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       challengeRequest({action:'challenge-submit',id:active.id,steps});
     };
     root.querySelector('[data-challenge-end]').onclick=()=>challengeRequest({action:'challenge-end',id:active.id});
+    if (assessmentTarget) {
+      assessmentTarget=null;
+      root.querySelector('h1').focus();
+    }
   }
   function draw(message='') {
+    dateWatcher.schedule();
     editors.forEach(editor=>editor.dispose());
     if (model.coverageChallenge.active) {editors=[];drawChallenge(model.coverageChallenge.active);return;}
     if (backup&&model.files.every(file=>backup.draft[file]===model.draft[file])) store(null);
@@ -168,8 +176,8 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       const phases={transfer:'独立迁移',delayed:'延迟复测'};
       root.querySelector('[data-port-debug-placeholder]').insertAdjacentHTML('beforebegin',
         `<section class="panel below-body club-body port-panel"><h2>反例设计的独立任务</h2>
-        ${Object.entries(phases).map(([id,label])=>`<p>${label} · ${challengeStatus[state[id]]}
-          ${id==='delayed'&&state[id]==='waiting'?` · ${escape(new Date(due).toLocaleString('zh-CN'))}`:''}
+        ${Object.entries(phases).map(([id,label])=>`<p data-assessment-phase="${id}" tabindex="-1">${label} · ${challengeStatus[state[id]]}
+          ${id==='delayed'&&due&&['waiting','available'].includes(state[id])?` · <span data-challenge-due>${escape(projectDueText(due,state[id]==='waiting'?'scheduled':state[id]))}</span>`:''}
           ${state[id]==='available'?` <button data-challenge-start="${id}">开始${label}</button>`:''}</p>`).join('')}
         ${attempts.length?`<details><summary>独立任务记录</summary><ul>${attempts.slice().reverse().map(item=>
           `<li>${phases[item.phase]} · ${challengeStatus[item.status]} · ${escape(new Date(item.at).toLocaleString('zh-CN'))}
@@ -182,6 +190,10 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
         }
         challengeRequest({action:'challenge-start',phase:button.dataset.challengeStart});
       };
+      if (assessmentTarget) {
+        root.querySelector('[data-assessment-phase="'+assessmentTarget+'"]').focus();
+        assessmentTarget=null;
+      }
     }
     const fields=[...root.querySelectorAll('[data-port-file]')];
     for (const field of fields) {
@@ -248,7 +260,25 @@ export function bindInventoryPort({post,deviceStore,projectPath}) {
       controls.forEach(element=>{element.disabled=false;});
     }
   }
+  const dateWatcher=watchProjectDates(()=>model?.coverageChallenge?.state?.delayed==='waiting'?model.coverageChallenge.due:null,async()=>{
+    if (busy||disposed||debug.busy||model?.status!=='completed') return;
+    try {
+      const {projects}=await readProjectProgress();
+      if (busy||disposed||debug.busy||model?.status!=='completed') return;
+      const {state,due}=model.coverageChallenge;
+      const statusMap={scheduled:'waiting',completed:'passed'};
+      if (projects.filter(item=>item.phase).some(item=>(statusMap[item.status]||item.status)!==state[item.phase]||
+        (item.phase==='delayed'&&item.dueAt&&item.dueAt!==due))) await run('open');
+      else if (due) {
+        const label=root.querySelector('[data-challenge-due]');
+        if (label) label.textContent=projectDueText(due,state.delayed==='waiting'?'scheduled':state.delayed);
+      }
+    } catch (error) {
+      const status=root.querySelector('[data-challenge-status]');
+      if (!disposed&&status) status.textContent=error.message;
+    }
+  });
   run('open');
   return {async beforeLeave(){if(busy||debug.busy)throw new Error('迁移任务正在保存或运行。');},
-    dispose(){disposed=true;editors.forEach(editor=>editor.dispose());}};
+    dispose(){disposed=true;dateWatcher.dispose();editors.forEach(editor=>editor.dispose());}};
 }

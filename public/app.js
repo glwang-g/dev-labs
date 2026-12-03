@@ -4,6 +4,7 @@ import {bindInventory} from './inventory-transfer.js';
 import {bindInventoryRetest} from './inventory-retest.js';
 import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
+import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
@@ -380,6 +381,9 @@ function renderUnitLog() {
   const unit=data.state.branchUnit;if(!unit)return '';
   return `<section class="panel"><div class="panel-head">条件分支能力单元<span class="muted">训练与考核分别记录</span></div><div class="below-body"><p>训练覆盖 ${unit.covered}/${unit.total} · ${unit.masteredAt?'本单元考核通过':'尚未通过本单元考核'}</p>${unit.exams.map(e=>`<p>独立考核：${!e.finished?'进行中 '+e.index+'/'+e.total:e.passed?'通过':'未通过，需要补练'} · ${esc(e.at)}</p>`).join('')}${unit.history.slice(-20).reverse().map(h=>`<p>${esc(h.skill)} · ${h.kind==='hint'?'使用提示':h.kind==='exam-answer'?'考核作答已记录':h.passed?'训练通过':'训练待补练'} · ${esc(h.at)}</p>`).join('')}</div></section><br>`;
 }
+const todoProjectFilters={all:'全部',actionable:'当前可做',waiting:'等待开放',completed:'已完成'};
+const todoProjectGroup={available:'actionable',started:'actionable',locked:'waiting',scheduled:'waiting',unknown:'waiting',completed:'completed'};
+let todoProjectFilter='all';
 function todo() {
   const {route,teaching,clubProject,inventoryRetest,projectJourney,projectNext}=data.state;
   const exam=route?.exam;
@@ -391,6 +395,9 @@ function todo() {
   const assignments=(teaching?.assignments||[]).filter(item=>item.status!=='completed');
   const projectLabels={completed:'已交付',started:'进行中',available:'可以开始',locked:'待开放',scheduled:'等待复测日',unknown:'交付日期待确认'};
   const projectActions={completed:'回看',started:'继续',available:'开始'};
+  const projectLink=(item,text)=>item.kind==='assessment'
+    ?`<a class="button-link" href="/?view=inventory-port&amp;assessment=${esc(item.phase)}" aria-label="${projectActions[item.status]}${esc(item.title)}">${esc(text)}</a>`
+    :`<button data-view="${esc(item.id)}" aria-label="${projectActions[item.status]}${esc(item.title)}">${esc(text)}</button>`;
   return `<div class="intro"><div><h1>学习待办</h1></div></div>
     <nav class="actions learning-anchors" aria-label="待办分类">
       <a href="#todo-study">学习现场（${started.length+Number(Boolean(pendingExam))}）</a>
@@ -413,18 +420,65 @@ function todo() {
     </section>
     <section id="todo-projects" class="panel below-body teaching-section club-body"><h2>工程路线</h2>
       ${projectNext?`<aside class="callout">${projectNext.status==='scheduled'?
-        `下一场复测 · ${esc(projectNext.title)} · ${esc(new Date(projectNext.dueAt).toLocaleString('zh-CN'))}`:
-        `<button data-view="${esc(projectNext.id)}">${projectActions[projectNext.status]}${esc(projectNext.title)}</button>`}</aside>`:''}
-      <ul class="learning-list">${(projectJourney||[]).map(item=>`<li><div>
-        <strong>${esc(item.title)}</strong><p>${esc(projectLabels[item.status])}
+        `下一场复测 · ${esc(projectNext.title)} · <span data-project-due="${esc(projectNext.id)}">${esc(projectDueText(projectNext.dueAt,projectNext.status))}</span>`:
+        projectLink(projectNext,projectActions[projectNext.status]+projectNext.title)}</aside>`:''}
+      <label class="field-label">筛选工程任务<select class="text-field" id="todo-project-filter">
+        ${Object.entries(todoProjectFilters).map(([id,label])=>`<option value="${id}" ${todoProjectFilter===id?'selected':''}>${label}</option>`).join('')}
+      </select></label>
+      <p class="muted" id="todo-project-match" role="status"></p>
+      <ul class="learning-list">${(projectJourney||[]).map(item=>`<li data-project-group="${todoProjectGroup[item.status]}"><div>
+        <strong>${esc(item.title)}</strong><p>${esc(item.kind==='assessment'&&item.status==='completed'?'已通过':projectLabels[item.status])}
           ${item.commit?` · <code>${esc(item.commit.slice(0,12))}</code>`:''}</p>
         ${item.status==='locked'?`<p class="muted">${esc(item.requirement)}</p>`:''}
-        ${item.status==='scheduled'?`<p class="muted">开放于 ${esc(new Date(item.dueAt).toLocaleString('zh-CN'))}</p>`:''}</div>
-        ${projectActions[item.status]?`<button data-view="${esc(item.id)}" aria-label="${projectActions[item.status]}${esc(item.title)}">${projectActions[item.status]}</button>`:''}
+        ${item.dueAt&&['scheduled','available'].includes(item.status)?`<p class="muted" data-project-due="${esc(item.id)}">${esc(projectDueText(item.dueAt,item.status))}</p>`:''}</div>
+        ${projectActions[item.status]?projectLink(item,projectActions[item.status]):''}
       </li>`).join('')}</ul>
       <div class="actions"><button data-view="project-evidence">查看工程时间线</button>
+        <button data-download-project-progress>下载工程进度 JSON</button>
         ${projectJourney?.some(item=>item.commit)?'<button data-view="portfolio">查看已交付作品</button>':''}</div>
     </section>`;
+}
+function bindTodoProjects() {
+  const section=$('#todo-projects');
+  const filter=$('#todo-project-filter');
+  const matches=$('#todo-project-match');
+  function applyFilter() {
+    let count=0;
+    for (const row of section.querySelectorAll('[data-project-group]')) {
+      const visible=todoProjectFilter==='all'||todoProjectFilter===row.dataset.projectGroup;
+      row.hidden=!visible;
+      if (visible) count++;
+    }
+    matches.textContent=count?'显示 '+count+' 项':'当前筛选没有工程任务。';
+  }
+  filter.onchange=()=>{todoProjectFilter=filter.value;applyFilter();};
+  applyFilter();
+  section.querySelector('[data-download-project-progress]').onclick=async()=>{
+    try {await downloadProjectProgress();} catch (error) {if (section.isConnected) toast(error.message);}
+  };
+  const watcher=watchProjectDates(()=>data.state.projectJourney?.filter(item=>item.status==='scheduled')
+    .map(item=>item.dueAt).sort()[0],async()=>{
+    if (running||navigating||!section.isConnected) return;
+    try {
+      const {projects,next}=await readProjectProgress();
+      if (!section.isConnected||running||navigating) return;
+      const previous=data.state.projectJourney;
+      if (JSON.stringify(projects)===JSON.stringify(previous)) {
+        for (const date of section.querySelectorAll('[data-project-due]')) {
+          const item=projects.find(item=>item.id===date.dataset.projectDue);
+          date.textContent=projectDueText(item.dueAt,item.status);
+        }
+        applyFilter();
+        return;
+      }
+      data.state.projectJourney=projects;
+      data.state.projectNext=next;
+      const focused=document.activeElement===filter;
+      render();
+      if (focused) $('#todo-project-filter')?.focus({preventScroll:true});
+    } catch (error) {if (section.isConnected) matches.textContent=error.message;}
+  });
+  return {beforeLeave(){},dispose(){watcher.dispose();}};
 }
 function evidence() {
   const attempts = [...data.state.attempts].reverse();
@@ -514,6 +568,7 @@ function bind() {
     };
   }
   if(view==='guide'){loadGuide(workspace);return;}
+  if(view==='todo'){viewController=bindTodoProjects();return;}
   if(['custom-teacher','custom-student'].includes(view)){viewController=bindCustomTasks(view==='custom-teacher');return;}
   if(extensionViews.includes(view)){viewController=bindExtra(view,{deviceStore,onNavigate:(next,id)=>{if(id)teacherUnit=id;focusPilot=next==='club-pilot';navigateWorkspace(workspace,next);}});return;}
   if(['inventory','inventory-repair'].includes(view)){viewController=bindInventory({post,deviceStore,repair:view==='inventory-repair'});return;}

@@ -85,9 +85,13 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     await t1('state',null,403,b.id);
     await t2('state',null,403,a.id);
     await t2('project-evidence',null,403,a.id);
+    await t2('project-evidence?progress=1',null,403,a.id);
     const engineering=await t1('project-evidence',null,200,a.id);
     assert.equal(engineering.projects[0].id,'club');
     assert.ok(engineering.events.some(event=>event.project==='club'&&event.kind==='check'));
+    const progress=await t1('project-evidence?progress=1',null,200,a.id);
+    assert.equal(progress.projects.find(item=>item.phase==='transfer').status,'locked');
+    await t1('inventory-port',{action:'challenge-start',phase:'transfer'},403,a.id);
     await t1('project-evidence',{verify:true},403,a.id);
     await t2('state',null,200,b.id);
     await t1('state',null,403,g.id);
@@ -154,6 +158,7 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     await s2('club-project',{action:'save',step:0,code:'cross-account'},409,null,a.id);
     await s1('relationships',{action:'end',id});
     await t1('project-evidence?verify=1',null,403,a.id);
+    await t1('project-evidence?progress=1',null,403,a.id);
     await t1('state',null,403,a.id);
     await t1('club-feedback',{note:'unbound'},403,a.id);
     await t1('club-feedback',request,403,a.id);

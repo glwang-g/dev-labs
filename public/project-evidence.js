@@ -1,10 +1,12 @@
 import {apiFetch,session} from './account-api.js';
+import {downloadProjectProgress,projectDueText} from './project-progress.js';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 })[char]);
-const kinds={delivery:'交付',check:'验收',recheck:'复查',revision:'修订',run:'反例或样例运行'};
-const results={passed:'通过',failed:'未通过',unavailable:'未取得结果'};
+const kinds={delivery:'交付',check:'验收',recheck:'复查',revision:'修订',run:'反例或样例运行',coverage:'反例验证力',assessment:'独立任务'};
+const results={passed:'通过',failed:'未通过',unavailable:'未取得结果',recorded:'已记录',ended:'已结束'};
+const checkResults={...results,detected:'已识别',missed:'未识别'};
 const phases={completed:'已交付',started:'进行中',available:'可以开始',locked:'待开放',scheduled:'等待复测日',unknown:'交付日期待确认'};
 const availability={available:'可读取','repository-missing':'练习仓库缺失','commit-missing':'提交对象缺失或无法唯一定位',
   invalid:'提交标识无效',unavailable:'未取得 Git 检查结果'};
@@ -29,12 +31,15 @@ export function bindProjectEvidence({teacher}) {
     root.innerHTML=`<div class="intro"><div><h1>工程时间线</h1></div></div>
       <section class="panel below-body club-body evidence-panel">
         <h2>工程路线</h2><ul class="learning-list">
-          ${report.projects.map(item=>`<li><div><strong>${escape(item.title)}</strong><p>${phases[item.status]}
+          ${report.projects.map(item=>`<li><div><strong>${escape(item.title)}</strong><p>${item.kind==='assessment'&&item.status==='completed'?'已通过':phases[item.status]}
             ${item.commit?' · '+ref(item.commit):''}</p>
-            ${item.status==='scheduled'?'<p>开放于 '+escape(date(item.dueAt))+'</p>':
-              item.status==='locked'?'<p>'+escape(item.requirement)+'</p>':''}</div></li>`).join('')}</ul>
+            ${item.dueAt&&['scheduled','available'].includes(item.status)?'<p>'+escape(projectDueText(item.dueAt,item.status))+'</p>':
+              item.status==='locked'?'<p>'+escape(item.requirement)+'</p>':''}
+            ${item.kind==='assessment'&&report.events.some(event=>event.project===item.id)?
+              `<button data-assessment-history="${escape(item.id)}">查看历次结果</button>`:''}</div></li>`).join('')}</ul>
         <div class="actions"><button type="button" id="evidence-integrity">核对提交可读性</button>
-          <button type="button" id="evidence-refresh">刷新工程记录</button></div>
+          <button type="button" id="evidence-refresh">刷新工程记录</button>
+          <button type="button" id="evidence-progress">下载工程进度 JSON</button></div>
         <div id="evidence-integrity-result"></div>
       </section>
       <section class="panel below-body club-body evidence-panel">
@@ -55,6 +60,16 @@ export function bindProjectEvidence({teacher}) {
     };
     root.querySelector('#evidence-integrity').onclick=()=>verify();
     root.querySelector('#evidence-refresh').onclick=()=>load();
+    root.querySelector('#evidence-progress').onclick=async()=>{
+      try {await downloadProjectProgress();} catch (error) {
+        if (!disposed) root.querySelector('#project-evidence-status').textContent=error.message;
+      }
+    };
+    for (const button of root.querySelectorAll('[data-assessment-history]')) button.onclick=()=>{
+      Object.assign(filters,{project:button.dataset.assessmentHistory,kind:'assessment',result:''});
+      show();
+      root.querySelector('[data-evidence-filter="project"]').focus();
+    };
     root.querySelector('#project-evidence-export').onclick=download;
     showRows();
     showIntegrity();
@@ -67,6 +82,7 @@ export function bindProjectEvidence({teacher}) {
     root.querySelector('#project-evidence-export').disabled=!selection.size;
     list.innerHTML=rows.map(event=>`<li><div><strong>${escape(title(event.project))} · ${kinds[event.kind]}</strong>
       <p>${results[event.result]} · ${escape(date(event.at))}${event.commit?' · '+ref(event.commit):''}</p>
+      ${event.kind==='coverage'&&event.evaluated?`<p>已识别 ${event.detected} / 已取得结果 ${event.evaluated}</p>`:''}
       <label><input type="checkbox" data-export-event="${escape(event.id)}" ${selection.has(event.id)?'checked':''}> 加入摘要</label></div>
       <button data-event-id="${escape(event.id)}">查看记录</button></li>`).join('');
     for (const input of list.querySelectorAll('[data-export-event]')) input.onchange=()=>{
@@ -91,11 +107,12 @@ export function bindProjectEvidence({teacher}) {
     if (teacher) params.set('workspace','teacher');
     if (session.learnerId) params.set('learner',session.learnerId);
     const checks=record=>record?.checks?.length?`<ul>${record.checks.map(check=>
-      `<li>${escape(check.title)} · ${results[check.result]}</li>`).join('')}</ul>`:'';
+      `<li>${escape(check.title)} · ${checkResults[check.result]}</li>`).join('')}</ul>`:'';
     target.hidden=false;
     target.innerHTML=`<h2 tabindex="-1">${escape(title(event.project))} · ${kinds[event.kind]}</h2>
       <p>${results[event.result]} · ${escape(date(event.at))}${event.commit?' · '+ref(event.commit):''}</p>
       ${event.sourceCommit?`<p>JavaScript 对照提交 ${ref(event.sourceCommit)}</p>`:''}
+      ${event.kind==='coverage'&&Number.isInteger(event.version)?`<p>反例版本 ${event.version}</p>`:''}
       ${event.kind==='revision'?`<dl class="evidence-comparison">
         <div><dt>原交付</dt><dd>${ref(event.original)} · ${escape(date(initial?.at))}${checks(initial)}</dd></div>
         <div><dt>本次修订</dt><dd>${ref(event.commit)} · ${escape(date(event.at))}${checks(event)}</dd></div>

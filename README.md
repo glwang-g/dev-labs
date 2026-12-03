@@ -23,6 +23,16 @@ npm start
 
 打开 http://127.0.0.1:4317 。停止后重新启动，草稿、工程文件与证据仍保存在本机。`PORT` 可更换端口，`DEVLABS_DATA_DIR` 可指定独立学员数据目录；同一个目录只运行一个服务实例。
 
+订单服务启动配置的命令行练习可用 `node tools/order-launch.mjs prepare 新目录` 创建独立 Git 仓库。用 `node tools/order-launch.mjs check 练习目录` 检查启动配置和存储。初始版本使用默认端口和数据文件，练习目标是按仓库内说明实现环境变量覆盖。运行 `node start.mjs` 可启动实际订单服务。
+
+用 `node tools/order-launch.mjs labs` 查看三个 Lab 的任务与自查方式。用 `node tools/order-launch.mjs lab 仓库根目录 config` 打开第一个 Lab，后续标识为 `diagnose` 和 `instances`。每个 Lab 有单独的 Git 工作树，重开时保留该工作树的草稿。用 `save Lab目录` 保存配置版本，用 `verify Lab目录` 验收，用 `practice Lab目录` 查看与失败规则匹配的补练。多实例 Lab 保存后，可用 `assess Lab目录` 运行配置优先级与实例隔离的独立验收。
+
+首次通过独立验收七天后，可对已保存的多实例配置运行 `retest Lab目录`。它验证命令行参数与环境变量混合使用时的实例隔离和配置恢复。`evidence 仓库根目录` 分别显示独立验收、延迟复测记录与开放时间。
+
+通过独立验收后，可用 `deliver Lab目录` 登记同一 Git 提交的交付。交付要求工作树干净且原始启动器和数据模块保留。用 `evidence 仓库根目录` 核对交付提交和对应的验收记录。
+
+通过 S2 阶段考核后，学生也可从「学习待办」创建本机练习仓库。待办会回读该仓库的独立验收、延迟复测开放时间与已登记的 Git 提交。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

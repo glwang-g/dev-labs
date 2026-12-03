@@ -15,6 +15,8 @@ import {upgradeAggregate} from './lib/aggregate-upgrade.mjs';
 import {archiveAssessment,publicTeaching,teachingReport,handleTeaching} from './lib/teaching-service.mjs';
 import {handleRoute,publicRoute} from './lib/route-service.mjs';
 import {routeJournal} from './lib/route-journal.mjs';
+import {launchEvidence} from './lib/order-launch-evidence.mjs';
+import {prepareLaunchRepository} from './lib/order-launch-workspace.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -171,6 +173,17 @@ const handleInventoryRetest = createInventoryRetest({directory:path.join(DATA,'i
 const handleInventoryPort = createInventoryPort({directory:path.join(DATA,'inventory-port'),sourceDirectory:path.join(DATA,'inventory-retest'),
   template:path.join(ROOT,'templates/inventory-port'),inventoryTemplate:path.join(ROOT,'templates/inventory-transfer'),command:runCommand});
 const readProjectEvidence=createProjectEvidence({directory:DATA,command:runCommand});
+const launchDirectory=path.join(DATA,'order-launch');
+const launchAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
+async function orderLaunchProgress(){
+  if(!launchAllowed())return {status:'locked'};
+  const present=await fs.lstat(launchDirectory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+  if(!present)return {status:'available'};
+  if(!present.isDirectory())throw new Error('启动配置练习目录无效。');
+  const {records,dueAt,available}=await launchEvidence(launchDirectory);
+  return {status:records.some(item=>item.mode==='delivery')?'completed':'started',
+    directory:launchDirectory,records,dueAt,available};
+}
 
 async function handle(req, res, url, principal) {
     try {
@@ -182,6 +195,7 @@ async function handle(req, res, url, principal) {
       if (req.method==='GET'&&url.pathname==='/api/runtime-check') return json(res,200,{python:await inspectPython(runCommand)});
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
       if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
+      if (req.method==='GET'&&url.pathname==='/api/order-launch') return json(res,200,await orderLaunchProgress());
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});
@@ -222,6 +236,12 @@ async function handle(req, res, url, principal) {
         busy = true;
         try {
           const body = await bodyOf(req);
+          if (url.pathname==='/api/order-launch') {
+            if(body.action!=='prepare'||!launchAllowed())return json(res,403,{error:'完成 S2 阶段考核后可开始启动配置练习。'});
+            const current=await orderLaunchProgress();
+            if(current.status==='available')await prepareLaunchRepository(launchDirectory);
+            return json(res,200,await orderLaunchProgress());
+          }
           if (url.pathname==='/api/project-delivery') {
             const result=await readProjectEvidence(state,{deliveryId:body.deliveryId,pack:true});
             res.setHeader('content-disposition','attachment; filename="devlabs-project-delivery.json"');

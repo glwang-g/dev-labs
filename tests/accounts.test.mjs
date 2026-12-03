@@ -87,6 +87,9 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     await t2('state',null,403,a.id);
     await t2('project-evidence',null,403,a.id);
     await t2('project-evidence?progress=1',null,403,a.id);
+    await t1('order-launch',null,403,a.id);
+    assert.deepEqual(await s1('order-launch'),{status:'locked'});
+    await s1('order-launch',{action:'prepare'},403);
     const journalQ=(await s1('route',{action:'practice'})).route.question;
     await s1('route',{action:'answer',questionId:journalQ.id,answer:'journal-owner-evidence'});
     const journal=(await s1('route-journal')).entries[0];

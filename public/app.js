@@ -549,7 +549,7 @@ function bindPracticeTrack(launch,track,refreshOverview) {
       launchContent.replaceChildren();
       if(progress.status==='available')launchElement('button','创建练习仓库').onclick=()=>loadLaunch(true,true);
       if(progress.directory){
-        const {labs,next}=progress.journey;
+        const {labs,next,regression}=progress.journey;
         const labList=launchElement('ul','');
         const labLabels={unstarted:'待练习',passed:'验证通过',failed:'最新验证未通过'};
         for(const lab of labs)launchElement('li',lab.title+' · '+labLabels[lab.status]+
@@ -558,6 +558,16 @@ function bindPracticeTrack(launch,track,refreshOverview) {
         if(next.command){
           const command=launchElement('pre',next.command);
           command.className='terminal';
+        }
+        if(regression){
+          const {last,count,unavailable}=regression;
+          if(unavailable)launchElement('p','暂时无法读取自建回归测试记录。');
+          else if(last){
+            const verdict=last.reference==='mismatch'?'场景断言与参考实现不一致':
+              last.reference==='unavailable'||last.learner==='unavailable'?'验证未取得完整响应':
+              last.learner==='matched'?'学员实现符合断言':'学员实现与断言有差异';
+            launchElement('p','自建回归测试 '+count+' 次 · '+last.title+' · '+verdict+' · 识别 '+last.detected+'/'+last.total+' 类常见缺陷');
+          }else launchElement('p','自建回归测试可用。运行 node tools/order-regression.mjs sample 查看场景。');
         }
         if(progress.records.length){
           const history=launchElement('ul','');

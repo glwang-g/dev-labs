@@ -26,6 +26,7 @@ import {orderTraceWorkspace} from './lib/order-trace-workspace.mjs';
 import {orderWriteEvidence} from './lib/order-write-evidence.mjs';
 import {orderWriteWorkspace} from './lib/order-write-workspace.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
+import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -199,6 +200,12 @@ async function practiceProgress({directory,read}){
   return {status:records.some(item=>item.mode==='delivery')?'completed':'started',
     directory,records:records.map(({observations,...entry})=>entry),dueAt,available};
 }
+async function practiceProgressForJourney(track,progress){
+ const current=progress??await practiceProgress(practiceTracks['/api/'+track]);
+ if(track!=='order-write'||!current.directory)return current;
+ const regression=await summarizeOrderRegression(current.directory).catch(()=>({unavailable:true}));
+ return {...current,regression};
+}
 
 async function handle(req, res, url, principal) {
     try {
@@ -212,7 +219,7 @@ async function handle(req, res, url, principal) {
       if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
       const practiceTrack=Object.hasOwn(practiceTracks,url.pathname)?practiceTracks[url.pathname]:null;
       if (req.method==='GET'&&url.pathname==='/api/practice-journey'){
-        const items=await collectPracticeJourney(track=>practiceProgress(practiceTracks['/api/'+track]));
+        const items=await collectPracticeJourney(track=>practiceProgressForJourney(track));
         if(url.searchParams.get('export')==='1'){
           const snapshot=items.map(({next,...track})=>{
             const {command,...action}=next;
@@ -224,8 +231,9 @@ async function handle(req, res, url, principal) {
       }
       if (req.method==='GET'&&practiceTrack){
         const progress=await practiceProgress(practiceTrack);
-        return json(res,200,url.searchParams.get('journey')==='1'?
-          {...progress,journey:practiceJourney(url.pathname.slice('/api/'.length),progress)}:progress);
+        if(url.searchParams.get('journey')!=='1')return json(res,200,progress);
+        const track=url.pathname.slice('/api/'.length);
+        return json(res,200,{...progress,journey:practiceJourney(track,await practiceProgressForJourney(track,progress))});
       }
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');

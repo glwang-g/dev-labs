@@ -23,6 +23,8 @@ import {orderFileEvidence} from './lib/order-file-evidence.mjs';
 import {orderFileWorkspace} from './lib/order-file-workspace.mjs';
 import {orderTraceEvidence} from './lib/order-trace-evidence.mjs';
 import {orderTraceWorkspace} from './lib/order-trace-workspace.mjs';
+import {orderWriteEvidence} from './lib/order-write-evidence.mjs';
+import {orderWriteWorkspace} from './lib/order-write-workspace.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -183,7 +185,8 @@ const practiceTracks={
   '/api/order-launch':{directory:path.join(DATA,'order-launch'),read:launchEvidence,prepare:prepareLaunchRepository},
   '/api/order-api':{directory:path.join(DATA,'order-api'),read:orderApiEvidence.read,prepare:orderApiWorkspace.prepare},
   '/api/order-file':{directory:path.join(DATA,'order-file'),read:orderFileEvidence.read,prepare:orderFileWorkspace.prepare},
-  '/api/order-trace':{directory:path.join(DATA,'order-trace'),read:orderTraceEvidence.read,prepare:orderTraceWorkspace.prepare}
+  '/api/order-trace':{directory:path.join(DATA,'order-trace'),read:orderTraceEvidence.read,prepare:orderTraceWorkspace.prepare},
+  '/api/order-write':{directory:path.join(DATA,'order-write'),read:orderWriteEvidence.read,prepare:orderWriteWorkspace.prepare}
 };
 const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
 async function practiceProgress({directory,read}){

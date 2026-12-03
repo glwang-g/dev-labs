@@ -45,6 +45,10 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 用 `node tools/order-trace.mjs save Lab目录` 保存代码，`verify` 运行真实 HTTP 检查，`practice` 查看匹配补练。最后一个 Lab 支持 `assess`、七天后的 `retest` 和 `deliver`。学习待办与 `evidence 仓库根目录` 可回看记录与对应 Git 提交。
 
+通过 S2 阶段考核后，学生也能在学习待办创建「订单写入与安全重试」练习。用 `node tools/order-write.mjs labs` 查看 Lab，通过 `lab 仓库根目录 submit`、`replay` 和 `concurrent` 分别练习订单和回执的持久化、幂等请求、并发与故障后的重试。在练习工作树内通过 `ORDERS_PORT=0 node start.mjs` 启动，向实际端口发送带 `Idempotency-Key` 的 `POST /orders` 请求。练习涵盖单个本地服务进程，按写入顺序更新一个账本文件。
+
+用 `node tools/order-write.mjs save Lab目录` 保存代码，`verify` 运行真实 HTTP 验证，`practice` 查看匹配补练。最后一个 Lab 支持 `assess`、七天后的 `retest` 和 `deliver`，练习记录与 Git 提交可在学习待办或通过 `evidence 仓库根目录` 回看。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

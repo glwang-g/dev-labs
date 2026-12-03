@@ -376,7 +376,17 @@ function updateFlow() {
   if ($('#shop-output')) $('#shop-output').innerHTML=renderShopOutput();
   bindFlowControls();
 }
-function renderRouteLog(){const route=data.state.route;if(!route)return '';return `<section class="panel"><div class="panel-head">JavaScript S0–S2 路线日志</div><div class="below-body"><p>${route.units.filter(u=>u.passed).length}/${route.units.length} 个单元考核通过</p>${Object.entries(route.stages).map(([stage,result])=>`<p>${stage} 综合考核：${result.passed?'通过':'待补练'}</p>`).join('')}${route.events.slice(-30).reverse().map(e=>`<p>${esc(e.kind)} · ${esc(e.unitId||e.stage||'')} · ${esc(e.at)}</p>`).join('')}</div></section><br>`;}
+function renderRouteLog(){
+ const route=data.state.route;if(!route)return '';
+ const history=(route.retentionHistory||[]).slice().reverse();
+ const results={passed:'通过',failed:'需复习',unassessed:'待核对'};
+ return `<section class="panel"><div class="panel-head">JavaScript S0–S2 路线日志</div><div class="below-body">
+ <p>${route.units.filter(u=>u.passed).length}/${route.units.length} 个单元考核通过</p>
+ ${Object.entries(route.stages).map(([stage,result])=>`<p>${stage} 综合考核：${result.passed?'通过':'待补练'}</p>`).join('')}
+ ${history.length?`<details open><summary>能力保持复测</summary><ul>${history.map(item=>`<li>${esc(item.title)} ·
+  ${esc(results[item.status])} · ${esc(new Date(item.finishedAt).toLocaleString('zh-CN'))}</li>`).join('')}</ul></details>`:''}
+ ${route.events.slice(-30).reverse().map(e=>`<p>${esc(e.kind)} · ${esc(e.unitId||e.stage||'')} · ${esc(e.at)}</p>`).join('')}</div></section><br>`;
+}
 function renderUnitLog() {
   const unit=data.state.branchUnit;if(!unit)return '';
   return `<section class="panel"><div class="panel-head">条件分支能力单元<span class="muted">训练与考核分别记录</span></div><div class="below-body"><p>训练覆盖 ${unit.covered}/${unit.total} · ${unit.masteredAt?'本单元考核通过':'尚未通过本单元考核'}</p>${unit.exams.map(e=>`<p>独立考核：${!e.finished?'进行中 '+e.index+'/'+e.total:e.passed?'通过':'未通过，需要补练'} · ${esc(e.at)}</p>`).join('')}${unit.history.slice(-20).reverse().map(h=>`<p>${esc(h.skill)} · ${h.kind==='hint'?'使用提示':h.kind==='exam-answer'?'考核作答已记录':h.passed?'训练通过':'训练待补练'} · ${esc(h.at)}</p>`).join('')}</div></section><br>`;
@@ -388,6 +398,8 @@ function todo() {
   const {route,teaching,clubProject,inventoryRetest,projectJourney,projectNext}=data.state;
   const exam=route?.exam;
   const pendingExam=exam&&!exam.finished;
+  const retention=(route?.units||[]).filter(unit=>unit.retention).sort((a,b)=>
+    Number(b.retention.available)-Number(a.retention.available)||(a.retention.dueAt||'~').localeCompare(b.retention.dueAt||'~'));
   const started=(route?.labs||[]).filter(lab=>lab.inProgress);
   const currentLab=route?.lab?.id;
   const unitLabels=new Map(route?.units.map(unit=>[unit.id,`${unit.stage} · ${unit.title}`]));
@@ -405,7 +417,7 @@ function todo() {
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
     </nav>
     <section id="todo-study" class="panel below-body teaching-section club-body"><h2>继续学习</h2>
-      ${pendingExam?`<p>${exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
+      ${pendingExam?`<p>${exam.purpose==='delayed'?'单元延迟复测':exam.target==='stage'?esc(exam.stage)+' 综合考核':'单元独立考核'} · ${exam.paused?'已暂停':'进行中'} · 已作答 ${exam.index}/${exam.total} 题</p>
         ${exam.draftSaved?'<p class="muted">当前题有已同步的未提交草稿。</p>':''}
         <button data-view="route">${exam.paused?'前往恢复考核':'继续考核'}</button>
         ${!exam.paused&&started.length?'<p class="muted">完成考核或保存并离开后，可以继续其他 Lab。</p>':''}`:''}
@@ -418,6 +430,10 @@ function todo() {
     <section id="todo-retest" class="panel below-body teaching-section"><h2>延迟复测</h2>
       ${retestTodo(clubProject?.challenge?.retest)||(clubProject?.challenge?.retest?.passedAt?'<p>社团延迟复测已通过。</p>':'<p>暂无已安排的社团复测。</p>')}
       ${inventoryRetestTodo(inventoryRetest)}
+      ${retention.length?`<ul class="learning-list">${retention.map(unit=>`<li><div><strong>${esc(unit.title)}</strong>
+        <p>${unit.retention.available?'可以复测':unit.retention.dueAt?esc(projectDueText(unit.retention.dueAt,'scheduled')):'上次复测待核对'}</p></div>
+        ${unit.retention.available&&!pendingExam?
+          `<a class="button-link" href="/?view=route&amp;retention=${esc(unit.id)}">前往复测</a>`:''}</li>`).join('')}</ul>`:''}
     </section>
     <section id="todo-projects" class="panel below-body teaching-section club-body"><h2>工程路线</h2>
       ${projectNext?`<aside class="callout">${projectNext.status==='scheduled'?
@@ -457,14 +473,27 @@ function bindTodoProjects() {
   section.querySelector('[data-download-project-progress]').onclick=async()=>{
     try {await downloadProjectProgress();} catch (error) {if (section.isConnected) toast(error.message);}
   };
-  const watcher=watchProjectDates(()=>data.state.projectJourney?.filter(item=>item.status==='scheduled')
-    .map(item=>item.dueAt).sort()[0],async()=>{
+  const pendingRetention=()=>data.state.route?.units?.map(unit=>unit.retention)
+    .filter(item=>item?.dueAt&&!item.available)||[];
+  const watcher=watchProjectDates(()=>[
+    ...(data.state.projectJourney||[]).filter(item=>item.status==='scheduled').map(item=>item.dueAt),
+    ...pendingRetention().map(item=>item.dueAt)
+  ].sort()[0],async()=>{
     if (running||navigating||!section.isConnected) return;
     try {
       const {projects,next}=await readProjectProgress();
       if (!section.isConnected||running||navigating) return;
       const previous=data.state.projectJourney;
-      if (JSON.stringify(projects)===JSON.stringify(previous)) {
+      let retentionChanged=false;
+      if(pendingRetention().some(item=>Date.parse(item.dueAt)<=Date.now())){
+        const fresh=await request('/api/state');
+        if(!section.isConnected||running||navigating)return;
+        const current=fresh.state.route;
+        retentionChanged=JSON.stringify(current?.units.map(unit=>unit.retention))!==
+          JSON.stringify(data.state.route?.units.map(unit=>unit.retention));
+        if(retentionChanged)data.state.route=current;
+      }
+      if (!retentionChanged&&JSON.stringify(projects)===JSON.stringify(previous)) {
         for (const date of section.querySelectorAll('[data-project-due]')) {
           const item=projects.find(item=>item.id===date.dataset.projectDue);
           date.textContent=projectDueText(item.dueAt,item.status);

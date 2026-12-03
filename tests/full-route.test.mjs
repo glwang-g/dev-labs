@@ -73,6 +73,25 @@ test('assessment draft recovery works for unit, stage, delayed and legacy runs w
  }
 });
 
+test('unit retention schedules eligible qualifications and preserves the existing debug retry window',async()=>{
+ const {unitRetention}=await import('../lib/route-retention.mjs');
+ const start=Date.parse('2026-03-01T10:00:00Z');
+ const day=86400000;
+ const candidate=(unitId,options={})=>({id:unitId+'-exam',unitId,target:'unit',passed:true,
+  finishedAt:new Date(start).toISOString(),...options});
+ const route={assessments:[candidate('values',{purpose:'delayed'}),candidate('values'),
+  candidate('validation',{verificationRevision:1}),candidate('aggregate',{verificationRevision:2,legacyContent:true}),
+  candidate('debug')],retention:{debug:{at:new Date(start+7*day).toISOString(),passed:false}}};
+ assert.equal(unitRetention(route,'values',start+7*day-1).available,false);
+ assert.equal(unitRetention(route,'values',start+7*day).available,true);
+ assert.equal(unitRetention(route,'validation',start+7*day),null);
+ assert.equal(unitRetention(route,'aggregate',start+7*day),null);
+ assert.equal(unitRetention(route,'debug',start+8*day-1).available,false);
+ assert.equal(unitRetention(route,'debug',start+8*day).available,true);
+ route.retention.debug.at='unknown';
+ assert.equal(unitRetention(route,'debug',start+7*day).available,true);
+});
+
 test('failed assessment requires coverage of its failed concepts before reassessment',async()=>{
  const {handleRoute}=await import('../lib/route-service.mjs');const state={};
  const run=async(q,b)=>({passed:b.answer===q.expected,output:q.expected});

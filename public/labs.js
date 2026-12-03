@@ -1,3 +1,5 @@
+import {projectDueText} from './project-progress.js';
+
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const unitName=(route,id)=>route.units.find(u=>u.id===id)?.title||id;
 export function labEntryMarkup(route){
@@ -13,6 +15,27 @@ export function labEntryMarkup(route){
 }
 export function labTabsMarkup(route){return `<div class="lab-tabs" aria-label="本单元的 Lab">${route.labs.filter(l=>l.unitId===route.selected).map(l=>`<button data-lab-open="${l.id}" class="${l.id===route.lab.id?'selected':''} ${l.completed?'lab-done':''}" ${route.exam&&!route.exam.finished&&!route.exam.paused?'disabled':''}>${l.completed?'✓ ':''}${esc(l.title)}${l.id===route.lab.id?' · 当前':''}</button>`).join('')}</div>`;}
 
+export function retentionMarkup(unit,practice,pendingExam){
+ const entry=unit.retention;
+ if(!entry)return '';
+ const label=entry.last?.status==='unassessed'?'上次复测待核对。':entry.last?.passed?'上次复测通过。':
+  entry.last?'上次复测建议复习。':'复测表现单独记录。';
+ const q=practice?.question;
+ const last=practice?.last;
+ return `<section class="retention-entry" id="route-retention" tabindex="-1">
+  <h3>延迟复测</h3><p>${label}</p>
+  ${entry.available?pendingExam?'<p class="muted">完成当前考核后可开始复测。</p>':'<button data-route="retention-exam">开始延迟复测</button>':
+   entry.dueAt?`<p class="muted">${esc(projectDueText(entry.dueAt,'scheduled'))}</p>`:''}
+  ${entry.targets.length?`<ul class="learning-list">${entry.targets.map(item=>`<li><span>${esc(item.label)}</span>
+   ${item.completed?'<span class="passed">补练已通过</span>':`<button type="button" data-retention-practice="${esc(item.key)}">打开匹配补练</button>`}</li>`).join('')}</ul>`:''}
+  ${q?`<form data-retention-form class="club-fields"><p>${esc(q.brief)}</p>
+   ${q.kind==='function'?`<label class="field-label">代码<textarea class="text-field" rows="8" name="code" maxlength="16000" spellcheck="false">${esc(last?.code??q.code)}</textarea></label>`:
+    q.kind==='predict'?`<pre class="terminal">${esc(q.code)}</pre><label class="field-label">预测输出<input class="text-field" name="answer" required value="${esc(last?.answer)}"></label>`:
+    q.options.map((label,index)=>`<label><input type="radio" name="answer" value="${index}" required ${String(index)===last?.answer?'checked':''}>${esc(label)}</label>`).join('')}
+   ${last?.checks?.length?`<ul>${last.checks.map(item=>`<li>${esc(item.name)} · ${item.passed?'通过':'需核对'}</li>`).join('')}</ul>`:''}
+   <button>运行补练</button></form>`:''}</section>`;
+}
+
 export function labActionsMarkup(route){
  const unit=route.units.find(u=>u.id===route.selected),lab=route.lab;
  const exam=route.exam&&!route.exam.finished&&!route.exam.paused;
@@ -25,7 +48,7 @@ export function labActionsMarkup(route){
  const primary=manualConfirmed&&next?'<div class="actions"><button data-follow-route class="primary">继续推荐路线 →</button></div>':pending||route.question?'':`<div class="actions lab-primary-actions"><button data-route="practice" ${lab.completed?'':'class="primary"'}>${lab.completed?'再练一次（新题）':'开始练习'}</button>${lab.completed&&next?'<button data-follow-route class="primary">继续推荐路线 →</button>':''}</div>`;
  const reviewedNext=unit.verificationSource==='manual'?'<button data-verified-next class="primary">继续后续学习 →</button>':'';
  const assessment=unit.passed?'<p class="passed">✓ '+(unit.verificationSource==='manual'?'本单元经人工核对确认；原自动结果保留。':'本单元独立考核已通过。')+'</p>'+reviewedNext+'<details><summary>想重新检验掌握情况？</summary><button data-route="unit-exam">再做一次独立考核</button></details>':unit.needs?`<p>先完成 ${unit.needs} 项匹配补练，再参加独立考核。</p>${unit.remediation?'<p>待覆盖：'+unit.remediation.targets.filter(t=>!unit.remediation.covered.includes(t.key)).map(t=>esc(t.label)).join('、')+(unit.remediation.targets.every(t=>unit.remediation.covered.includes(t.key))?'概念已覆盖，继续巩固新题。':'')+'</p><button data-route="remediation-practice" class="primary">'+(route.question&&lab.variant===unit.remediation.nextVariant?'继续匹配补练':'开始匹配补练')+' · '+esc(unit.remediation.nextLabel)+'</button>':''}`:remaining?`<p>本单元还有 ${remaining} 项练习未完成。全部练习完成后，可参加独立考核。</p>`:'<p>本单元练习已完成。考核会使用新题，且不提供提示。</p><button data-route="unit-exam" class="primary">开始本单元独立考核 →</button>';
- return `<div class="lab-controls"><p class="lab-current-state">${state}</p>${primary}<details class="lab-tools"><summary>学习方式与分享</summary><div class="lab-tools-body"><p>完成本关后，你希望：</p><div class="actions" role="group" aria-label="完成练习后的安排"><button data-learning-mode="direct" aria-pressed="${!guided}" ${!guided?'class="selected"':''}>留在本关回看</button><button data-learning-mode="recommended" aria-pressed="${guided}" ${guided?'class="selected"':''}>自动进入后续练习</button></div><p class="muted">${guided?'当前会沿推荐路线继续，你可以随时停留。':'当前完成后会停留，不会自动跳走。'}切换方式会保留当前题目和草稿。</p><button data-copy-lab>复制本关链接</button><span id="lab-share-status" role="status"></span></div></details></div><section class="lab-assessment" aria-label="本单元能力验证"><strong>本单元能力验证</strong>${assessment}${unit.retention?'<section class="retention-entry"><strong>延迟复测 · 单独记录保持情况</strong><p>'+esc(unit.retention.last?(unit.retention.last.passed?'上次复测通过。':'上次复测建议复习；原通过记录保留。'):'完成独立考核后，隔一段时间再验证。')+'</p>'+(unit.retention.available?'<button data-route="debug-retest">开始延迟复测</button>':'<p class="muted">'+esc(new Date(unit.retention.dueAt).toLocaleString('zh-CN'))+' 后可开始</p>')+'</section>':''}${unit.updatedChecks?'<p class="muted">已有旧版通过记录；安全整数边界验收已增强，可重新考核验证。</p>':''}</section>`;
+ return `<div class="lab-controls"><p class="lab-current-state">${state}</p>${primary}<details class="lab-tools"><summary>学习方式与分享</summary><div class="lab-tools-body"><p>完成本关后，你希望：</p><div class="actions" role="group" aria-label="完成练习后的安排"><button data-learning-mode="direct" aria-pressed="${!guided}" ${!guided?'class="selected"':''}>留在本关回看</button><button data-learning-mode="recommended" aria-pressed="${guided}" ${guided?'class="selected"':''}>自动进入后续练习</button></div><p class="muted">${guided?'当前会沿推荐路线继续，你可以随时停留。':'当前完成后会停留，不会自动跳走。'}切换方式会保留当前题目和草稿。</p><button data-copy-lab>复制本关链接</button><span id="lab-share-status" role="status"></span></div></details></div><section class="lab-assessment" aria-label="本单元能力验证"><strong>本单元能力验证</strong>${assessment}${retentionMarkup(unit,route.retentionPractice,route.exam&&!route.exam.finished)}${unit.updatedChecks?'<p class="muted">已有旧版通过记录；安全整数边界验收已增强，可重新考核验证。</p>':''}</section>`;
 }
 
 // One tooltip and one message serve hover, keyboard focus and touch/click.

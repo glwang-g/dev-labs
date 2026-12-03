@@ -65,6 +65,8 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 「工程能力证据图」将具体检查归入六项工程能力，分别显示训练、独立验收和延迟复测的最近观察，以及曾通过后又失败的规则。可以查看原始验收、进入训练补练，或核对同一代码版本是否已有相关复测记录。验收无检查明细或某条练习无法读取时会单独显示。证据摘要可以下载为 JSON。
 
+通过 S2 阶段考核后可创建「订单批量变更」练习。使用 `node tools/order-batch.mjs lab 仓库根目录 preview` 打开第一个工作树，之后练习 `commit` 和 `overlap`。启动 `ORDERS_PORT=0 node start.mjs` 后，先向 `POST /batches/preview` 发送批次，再携预览摘要调用 `POST /batches/commit`。提交会检查当前版本并一次保存全部状态与事件。使用 `save`、`verify`、`practice`、`assess`、`retest`、`deliver` 和 `evidence` 分别完成留档、验证与交付。
+
 ## 学生与教师工作台
 
 会话连接或工作台加载中断时，页面会显示错误和重试入口。

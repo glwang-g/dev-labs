@@ -105,9 +105,12 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     await t1('order-lifecycle',null,403,a.id);
     assert.deepEqual(await s1('order-lifecycle'),{status:'locked'});
     await s1('order-lifecycle',{action:'prepare'},403);
+    await t1('order-batch',null,403,a.id);
+    assert.deepEqual(await s1('order-batch'),{status:'locked'});
+    await s1('order-batch',{action:'prepare'},403);
     await t1('practice-journey',null,403,a.id);
     const journey=await s1('practice-journey');
-    assert.equal(journey.items.length,6);
+    assert.equal(journey.items.length,7);
     assert.ok(journey.items.every(item=>item.next.id==='locked'));
     assert.equal((await s1('order-write?journey=1')).journey.next.id,'locked');
     assert.equal((await s1('practice-journey?export=1')).version,1);

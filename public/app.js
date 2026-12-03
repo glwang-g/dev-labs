@@ -501,6 +501,10 @@ function todo() {
     <section id="todo-order-lifecycle" class="panel below-body teaching-section club-body">
       <h2>订单状态流转与审计</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
+    </section>
+    <section id="todo-order-batch" class="panel below-body teaching-section club-body">
+      <h2>订单批量变更</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
     </section>`;
 }
 const practiceActionText={
@@ -706,7 +710,7 @@ function bindTodoProjects() {
     request,escape:esc,download:downloadPracticeJson,
     openRun:id=>{runSection.scrollIntoView();runs.show(id);}
   });
-  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle']){
+  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle','order-batch']){
     bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();deliveries.search();runs.refresh();refreshCapabilities();});
   }
   const matches=$('#todo-project-match');

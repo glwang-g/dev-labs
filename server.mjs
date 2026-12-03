@@ -24,7 +24,7 @@ import https from 'node:https';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import {runLocalCommand} from './lib/local-command.mjs';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { tasks, stages, publicTasks } from './lib/curriculum.mjs';
@@ -45,52 +45,8 @@ const pilotRevision=pilotBuild.digest('hex').slice(0,12);
 const requestedData = path.resolve(process.env.DEVLABS_DATA_DIR || path.join(ROOT, '.devlabs'));
 await fs.mkdir(requestedData, { recursive: true });
 const BASE = await fs.realpath(requestedData);
-export function command(bin, args, { cwd = ROOT, input, timeout = 7000, env = {}, home = BASE, captureChannels=false } = {}) {
-  return new Promise(resolve => {
-    const stdio = captureChannels ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'];
-    const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: home, LANG: 'en_US.UTF-8', ...env }, stdio });
-    let output = '', expired = false, outputTooLarge = false, settled = false;
-    const channels=captureChannels?{stdout:'',stderr:'',trace:'',truncated:false}:null;
-    const finish = result => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        resolve(channels?{...result,...channels}:result);
-      }
-    };
-    const timer = setTimeout(() => { expired = true; child.kill('SIGKILL'); }, timeout);
-    const capture = chunk => {
-      if (outputTooLarge) return;
-      output += chunk;
-      if (output.length > 60000) {
-        outputTooLarge = true;
-        output = '';
-        child.kill('SIGKILL');
-      }
-    };
-    if (channels) {
-      for (const [stream,pipe] of [['stdout',child.stdout],['stderr',child.stderr],['trace',child.stdio[3]]]) {
-        pipe.setEncoding('utf8').on('data',chunk=>{
-          const limit=stream==='trace'?60000:4000;
-          const remaining=limit-channels[stream].length;
-          channels[stream]+=chunk.slice(0,remaining);
-          if (chunk.length>remaining) {
-            if (stream==='trace') {outputTooLarge=true;child.kill('SIGKILL');}
-            else channels.truncated=true;
-          }
-        });
-      }
-    } else {
-      child.stdout.setEncoding('utf8').on('data',capture);
-      child.stderr.setEncoding('utf8').on('data',capture);
-    }
-    child.on('error', e => finish({ code: 1, output: e.message }));
-    child.on('close', code => finish({
-      code: outputTooLarge ? null : code,
-      output: outputTooLarge ? '执行输出超过 60000 字符上限。请减少日志或分段查看改动。' : expired ? '执行超时，已停止。' : output
-    }));
-    child.stdin.on('error', () => {}); child.stdin.end(input || '');
-  });
+export function command(bin,args,{cwd=ROOT,home=BASE,...options}={}) {
+  return runLocalCommand(bin,args,{cwd,home,...options});
 }
 function json(res, status, value) { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); }
 async function bodyOf(req) {
@@ -219,7 +175,8 @@ async function handle(req, res, url, principal) {
     try {
       if (req.method==='GET'&&url.pathname==='/api/project-evidence') return json(res,200,await readProjectEvidence(state,{
         eventId:url.searchParams.get('event'),verify:url.searchParams.get('verify')==='1',
-        progress:url.searchParams.get('progress')==='1'
+        progress:url.searchParams.get('progress')==='1',deliveries:url.searchParams.get('deliveries')==='1',
+        deliveryId:url.searchParams.get('delivery')
       }));
       if (req.method==='GET'&&url.pathname==='/api/runtime-check') return json(res,200,{python:await inspectPython(runCommand)});
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
@@ -263,6 +220,11 @@ async function handle(req, res, url, principal) {
         busy = true;
         try {
           const body = await bodyOf(req);
+          if (url.pathname==='/api/project-delivery') {
+            const result=await readProjectEvidence(state,{deliveryId:body.deliveryId,pack:true});
+            res.setHeader('content-disposition','attachment; filename="devlabs-project-delivery.json"');
+            return json(res,200,result);
+          }
           if (url.pathname==='/api/guided-practice') {
             const result=handleGuidedPractice(state,body);
             if (body.action==='run') await persist();

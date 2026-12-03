@@ -12,10 +12,11 @@ const availability={available:'可读取','repository-missing':'练习仓库缺�
   invalid:'提交标识无效',unavailable:'未取得 Git 检查结果'};
 const date=iso=>iso?new Date(iso).toLocaleString('zh-CN'):'日期未记录';
 const ref=commit=>commit?`<code title="${escape(commit)}">${escape(commit.slice(0,12))}</code>`:'';
+const deliveryRoles={delivery:'交付',original:'原交付',parent:'上一个版本',source:'JavaScript 对照',baseline:'任务基线'};
 
 export function bindProjectEvidence({teacher}) {
   const root=document.querySelector('#project-evidence-root');
-  let report,detail,integrity,disposed=false,requestSequence=0;
+  let report,detail,integrity,deliveryPlan,disposed=false,requestSequence=0;
   let initial=new URLSearchParams(location.search).get('event');
   const filters={project:'',kind:'',result:''},selection=new Set();
   const visible=()=>report.events.filter(event=>Object.entries(filters).every(([key,value])=>!value||event[key]===value));
@@ -128,12 +129,52 @@ export function bindProjectEvidence({teacher}) {
         ${!teacher?`<a href="/?view=inventory-port&run=${encodeURIComponent(event.runId)}#port-debug">在工作台中逐步回放</a>`:''}`:''}
       ${!teacher&&event.project==='inventory-retest'&&event.commit?
         `<a href="/?view=inventory-retest&commit=${encodeURIComponent(event.commit)}#inventory-delivery-review">打开对应提交审阅</a>`:''}
+      ${!teacher&&event.commit&&['delivery','revision'].includes(event.kind)?`<section class="port-replay">
+        <h3>离线交付包</h3>
+        <button type="button" data-delivery-preview>预检提交与打包范围</button><p data-delivery-status role="status"></p>
+        ${deliveryPlan?.delivery.id===event.id?`
+          <ul>${deliveryPlan.refs.map(entry=>`<li>${deliveryRoles[entry.role]} · ${ref(entry.commit||entry.ref)} ·
+            ${availability[entry.status]}</li>`).join('')}</ul>
+          <p>交付包含所列提交及其 Git 历史、验收摘要和校验清单。</p>
+          ${deliveryPlan.ready?'<button type="button" data-delivery-download>下载离线交付包 JSON</button>':''}`:''}
+      </section>`:''}
       <div class="actions"><a href="/?${escape(params.toString())}">此记录的链接</a><button type="button" id="close-evidence-detail">关闭记录</button></div>`;
     target.querySelector('#close-evidence-detail').onclick=()=>{
       target.hidden=true;detail=null;
       root.querySelector('[data-event-id="'+CSS.escape(event.id)+'"]')?.focus();
     };
+    const preview=target.querySelector('[data-delivery-preview]');
+    if (preview) preview.onclick=async()=>{
+      const status=target.querySelector('[data-delivery-status]');
+      preview.disabled=true;status.textContent='正在读取 Git 对象…';
+      try {
+        const result=await get({delivery:event.id});
+        if (disposed||detail?.event.id!==event.id) return;
+        deliveryPlan=result;showDetail();
+        (target.querySelector('[data-delivery-download]')||target.querySelector('[data-delivery-preview]'))?.focus();
+      } catch(error) {if (status.isConnected) status.textContent=error.message;}
+      finally {preview.disabled=false;}
+    };
+    const downloadButton=target.querySelector('[data-delivery-download]');
+    if (downloadButton) downloadButton.onclick=()=>downloadDelivery(event.id,downloadButton);
     if(focus) target.querySelector('h2').focus();
+  }
+  async function downloadDelivery(id,button) {
+    const status=root.querySelector('[data-delivery-status]');
+    button.disabled=true;status.textContent='正在打包并核对 Git 对象…';
+    try {
+      const response=await apiFetch('/api/project-delivery',{method:'POST',
+        headers:{'content-type':'application/json'},body:JSON.stringify({deliveryId:id})});
+      if (!response.ok) throw new Error((await response.json()).error);
+      const blob=await response.blob();
+      if (disposed||detail?.event.id!==id) return;
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;link.download='devlabs-project-delivery.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      status.textContent='交付包已下载。';
+    } catch(error) {if (status.isConnected) status.textContent=error.message;}
+    finally {button.disabled=false;}
   }
   async function loadDetail(id) {
     const sequence=++requestSequence;

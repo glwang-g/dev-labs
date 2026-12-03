@@ -7,6 +7,7 @@ import path from 'node:path';
 import {createProjectEvidence,projectEvidence} from '../lib/project-evidence.mjs';
 import {nextProjectStep,projectJourney} from '../lib/project-journey.mjs';
 import {projectDueText} from '../public/project-progress.js';
+import {importDeliveryPackage} from '../lib/project-delivery-package.mjs';
 
 test('engineering todo lists assessment eligibility, active work and earliest due task',()=>{
   const now=Date.parse('2026-03-08T10:00:00Z');
@@ -25,6 +26,74 @@ test('engineering todo lists assessment eligibility, active work and earliest du
   assert.equal(nextProjectStep([{status:'scheduled',dueAt:'2026-03-10T00:00:00Z'},assessment('delayed')]).id,'inventory-port-delayed');
   assert.match(projectDueText(assessment('delayed').dueAt,'scheduled',now),/约 1 天后/);
   assert.match(projectDueText(assessment('delayed').dueAt,'available',Date.parse(assessment('delayed').dueAt)),/已到期/);
+});
+
+test('delivery package verifies exact Git heads, restores independently and reruns HTTP checks',async()=>{
+  const directory=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-offline-delivery-test-')));
+  const repo=path.join(directory,'inventory-transfer');
+  const git=(cwd,...args)=>execFileSync('git',['-c','user.name=Test Learner','-c','user.email=test@devlabs.local',
+    '-c','commit.gpgsign=false','-c','core.hooksPath=/dev/null',...args],{cwd,encoding:'utf8'}).trim();
+  const command=async(bin,args,{cwd,timeout,env}={})=>{
+    try {return {code:0,output:execFileSync(bin,args,{cwd,timeout,env:{...process.env,...env},
+      encoding:'utf8',stdio:['ignore','pipe','pipe']})};}
+    catch(error) {return {code:error.status,output:error.stdout||error.stderr};}
+  };
+  try {
+    await fs.mkdir(repo);
+    git(repo,'init','-q');
+    for (const file of ['check.cjs','service.cjs']) {
+      await fs.copyFile(new URL('../templates/inventory-transfer/'+file,import.meta.url),path.join(repo,file));
+    }
+    await fs.copyFile(new URL('../templates/inventory-port/fault-model.cjs',import.meta.url),path.join(repo,'store.cjs'));
+    git(repo,'add','.');
+    git(repo,'commit','-qm','Delivered stock behavior');
+    const commit=git(repo,'rev-parse','HEAD');
+    await fs.writeFile(path.join(repo,'unrelated.txt'),'exclude newer Git objects');
+    git(repo,'add','unrelated.txt');
+    git(repo,'commit','-qm','Later changes');
+    const refs=git(repo,'show-ref');
+    await fs.writeFile(path.join(repo,'local-draft.txt'),'unsaved draft');
+    const read=createProjectEvidence({directory,command});
+    const state={inventoryProject:{commit:commit.slice(0,12),deliveredAt:'2026-12-01T10:00:00.000Z'}};
+    const {deliveries:[delivery]}=await read(state,{deliveries:true});
+    const data=await read(state,{deliveryId:delivery.id,pack:true});
+    assert.equal(data.files[0].refs[0].commit,commit);
+    assert.equal(git(repo,'show-ref'),refs);
+    assert.equal(await fs.readFile(path.join(repo,'local-draft.txt'),'utf8'),'unsaved draft');
+    const damaged=structuredClone(data);
+    damaged.bundles[0].base64=(damaged.bundles[0].base64[0]==='A'?'B':'A')+damaged.bundles[0].base64.slice(1);
+    await assert.rejects(importDeliveryPackage(damaged,{command}),/SHA-256/);
+    const wrongHead=structuredClone(data);
+    wrongHead.files[0].refs[0].commit=wrongHead.delivery.commit=git(repo,'rev-parse','HEAD');
+    await assert.rejects(importDeliveryPackage(wrongHead,{command}),/引用与交付清单/);
+    const destination=path.join(directory,'restored');
+    const restored=await importDeliveryPackage(data,{command,destination});
+    assert.equal(restored.integrity,'verified');
+    const restoredRepo=path.join(destination,'inventory');
+    assert.equal(git(restoredRepo,'rev-parse','HEAD'),commit);
+    assert.equal(git(restoredRepo,'ls-tree','--name-only','HEAD'),'check.cjs\nservice.cjs\nstore.cjs');
+    await assert.rejects(importDeliveryPackage(data,{command,destination}),/EEXIST/);
+    const filename=path.join(directory,'delivery.json'),reportPath=path.join(directory,'review.json');
+    await fs.writeFile(filename,JSON.stringify(data));
+    const result=await command(process.execPath,['tools/project-delivery.mjs','review',filename,'--report',reportPath],
+      {cwd:process.cwd()});
+    assert.equal(result.code,0,result.output);
+    const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
+    assert.equal(report.integrity,'verified');
+    assert.equal(report.review.status,'passed');
+    assert.equal(report.review.checks[0].passed,true);
+    await fs.writeFile(path.join(repo,'store.cjs'),'module.exports = {};\n');
+    git(repo,'commit','-qam','Regression failure fixture');
+    const failedState={inventoryProject:{commit:git(repo,'rev-parse','HEAD')}};
+    const failedCatalog=await read(failedState,{deliveries:true});
+    const failedData=await read(failedState,{deliveryId:failedCatalog.deliveries[0].id,pack:true});
+    await fs.writeFile(filename,JSON.stringify(failedData));
+    const failed=await command(process.execPath,['tools/project-delivery.mjs','review',filename],{cwd:process.cwd()});
+    assert.equal(failed.code,1);
+    const failedReport=JSON.parse(failed.output);
+    assert.equal(failedReport.integrity,'verified');
+    assert.equal(failedReport.review.status,'failed');
+  } finally {await fs.rm(directory,{recursive:true,force:true});}
 });
 
 test('engineering evidence opens exact recorded commits, compares revisions and reports missing objects',async()=>{
@@ -81,6 +150,18 @@ test('engineering evidence opens exact recorded commits, compares revisions and 
     assert.equal(detail.initial.checks[0].title,'原回归');
     assert.equal(detail.event.checks[0].title,'修订回归');
     assert.match(detail.stats,/store\.cjs/);
+    const catalog=await read(state,{deliveries:true});
+    assert.ok(catalog.deliveries.some(event=>event.id===revision.id));
+    assert.ok(catalog.deliveries.every(event=>['delivery','revision'].includes(event.kind)));
+    const plan=await read(state,{deliveryId:revision.id});
+    assert.equal(plan.ready,true);
+    assert.deepEqual(plan.refs.map(item=>[item.role,item.commit]),[['delivery',revised],['original',first],['parent',first]]);
+    const portDelivery=catalog.deliveries.find(event=>event.project==='inventory-port');
+    const portPlan=await read(state,{deliveryId:portDelivery.id});
+    assert.equal(portPlan.ready,false);
+    assert.equal(portPlan.refs[0].status,'repository-missing');
+    assert.equal(portPlan.refs[1].commit,first);
+    await assert.rejects(read(state,{deliveryId:report.events.find(event=>event.kind==='run').id}),/已登记的交付/);
     const trace=await read(state,{eventId:report.events.find(event=>event.kind==='run').id});
     assert.equal(trace.trace.python[0].body.paper,2);
     const coverage=report.events.find(event=>event.kind==='coverage');

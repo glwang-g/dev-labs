@@ -93,6 +93,7 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     assert.equal(progress.projects.find(item=>item.phase==='transfer').status,'locked');
     await t1('inventory-port',{action:'challenge-start',phase:'transfer'},403,a.id);
     await t1('project-evidence',{verify:true},403,a.id);
+    await t1('project-delivery',{deliveryId:'not-student'},403,a.id);
     await t2('state',null,200,b.id);
     await t1('state',null,403,g.id);
     const third=browser();

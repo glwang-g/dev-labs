@@ -238,6 +238,11 @@ async function handle(req, res, url, principal) {
       if(req.method==='GET'&&url.pathname==='/api/practice-deliveries'){
         const selected=url.searchParams.get('delivery');
         const compare=url.searchParams.get('compare');
+        if(selected&&url.searchParams.get('package')==='1'){
+          const bundle=await practiceDeliveries.exportPackage(selected);
+          res.setHeader('content-disposition','attachment; filename="devlabs-practice-delivery.json"');
+          return json(res,200,bundle);
+        }
         if(selected)return json(res,200,compare?await practiceDeliveries.compare(selected,compare):await practiceDeliveries.detail(selected));
         return json(res,200,await practiceDeliveries.list({track:url.searchParams.get('track'),query:url.searchParams.get('q')}));
       }

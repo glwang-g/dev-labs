@@ -115,6 +115,7 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     assert.equal((await s1('order-write?journey=1')).journey.next.id,'locked');
     assert.equal((await s1('practice-journey?export=1')).version,1);
     await t1('practice-deliveries',null,403,a.id);
+    await t1('practice-deliveries?delivery=order-batch%3Ainvalid&package=1',null,403,a.id);
     assert.deepEqual(await s1('practice-deliveries'),{items:[],unavailable:[]});
     await s1('practice-deliveries',{action:'reverify',delivery:'order-write:example'},403);
     await t1('practice-runs',null,403,a.id);

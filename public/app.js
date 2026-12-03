@@ -580,7 +580,7 @@ function bindPracticeDeliveries(section) {
           <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
           <div data-practice-comparison></div>`:''}
         ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}</li>`).join('')}</ul>`:''}
-        <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button>':''}
+        <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button><button data-practice-package>下载便携交付包</button>':''}
           <button data-practice-delivery-export>下载交付详情 JSON</button></div><p data-practice-review-status role="status"></p>`;
       const compare=detail.querySelector('[data-practice-compare]');
       if(compare)compare.onchange=async()=>{
@@ -600,6 +600,19 @@ function bindPracticeDeliveries(section) {
       };
       detail.querySelector('[data-practice-delivery-export]').onclick=()=>downloadPracticeJson(report,'devlabs-order-delivery.json');
       const reverify=detail.querySelector('[data-practice-reverify]');
+      const pack=detail.querySelector('[data-practice-package]');
+      if(pack)pack.onclick=async()=>{
+        const feedback=detail.querySelector('[data-practice-review-status]');
+        pack.disabled=true;
+        feedback.textContent='正在核对并打包历史交付…';
+        try{
+          const result=await get({delivery:id,package:'1'});
+          if(!feedback.isConnected)return;
+          downloadPracticeJson(result,'devlabs-practice-delivery.json');
+          feedback.textContent='便携交付包已生成。';
+        }catch(error){if(feedback.isConnected)feedback.textContent=error.message;}
+        finally{pack.disabled=false;}
+      };
       if(reverify)reverify.onclick=async()=>{
         const feedback=detail.querySelector('[data-practice-review-status]');
         reverify.disabled=true;feedback.textContent='正在复验已登记的提交…';

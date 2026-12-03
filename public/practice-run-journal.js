@@ -163,5 +163,5 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
  form.onsubmit=event=>{event.preventDefault();search();};
  more.onclick=()=>search(true);
  search();
- return search;
+ return {refresh:search,show};
 }

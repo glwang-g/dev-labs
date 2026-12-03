@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {collectPracticeJourney,practiceCatalog,practiceJourney} from '../lib/practice-journey.mjs';
 
 test('engineering practice catalog uses the established curriculum and summarizes locked tracks with no credit',()=>{
- assert.deepEqual(Object.keys(practiceCatalog),['order-launch','order-api','order-file','order-trace','order-write']);
+ assert.deepEqual(Object.keys(practiceCatalog),['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle']);
  const progress=practiceJourney('order-write',{status:'locked'});
  assert.deepEqual(progress.labs.map(({id})=>id),['submit','replay','concurrent']);
  assert.ok(progress.labs.every(lab=>lab.status==='unstarted'&&!lab.everPassed));
@@ -66,6 +66,6 @@ test('engineering practice overview prioritizes actionable evidence and isolates
   if(track==='order-trace')return {status:'locked'};
   return {status:'available'};
  });
- assert.deepEqual(items.map(item=>item.next.id),['practice','prepare','prepare','error','locked']);
- assert.deepEqual(items[3],{track:'order-launch',title:'订单服务启动配置',status:'error',next:{id:'error'}});
+ assert.deepEqual(items.map(item=>item.next.id),['practice','prepare','prepare','prepare','error','locked']);
+ assert.deepEqual(items[4],{track:'order-launch',title:'订单服务启动配置',status:'error',next:{id:'error'}});
 });

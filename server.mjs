@@ -25,6 +25,8 @@ import {orderTraceEvidence} from './lib/order-trace-evidence.mjs';
 import {orderTraceWorkspace} from './lib/order-trace-workspace.mjs';
 import {orderWriteEvidence} from './lib/order-write-evidence.mjs';
 import {orderWriteWorkspace} from './lib/order-write-workspace.mjs';
+import {orderLifecycleWorkspace} from './lib/order-lifecycle-workspace.mjs';
+import {orderLifecycleEvidence} from './lib/order-lifecycle-evidence.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
@@ -189,7 +191,8 @@ const practiceTracks={
   '/api/order-api':{directory:path.join(DATA,'order-api'),read:orderApiEvidence.read,prepare:orderApiWorkspace.prepare},
   '/api/order-file':{directory:path.join(DATA,'order-file'),read:orderFileEvidence.read,prepare:orderFileWorkspace.prepare},
   '/api/order-trace':{directory:path.join(DATA,'order-trace'),read:orderTraceEvidence.read,prepare:orderTraceWorkspace.prepare},
-  '/api/order-write':{directory:path.join(DATA,'order-write'),read:orderWriteEvidence.read,prepare:orderWriteWorkspace.prepare}
+  '/api/order-write':{directory:path.join(DATA,'order-write'),read:orderWriteEvidence.read,prepare:orderWriteWorkspace.prepare},
+  '/api/order-lifecycle':{directory:path.join(DATA,'order-lifecycle'),read:orderLifecycleEvidence.read,prepare:orderLifecycleWorkspace.prepare}
 };
 const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
 async function practiceProgress({directory,read}){

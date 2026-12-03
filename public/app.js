@@ -491,6 +491,10 @@ function todo() {
     <section id="todo-order-write" class="panel below-body teaching-section club-body">
       <h2>订单写入与安全重试</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
+    </section>
+    <section id="todo-order-lifecycle" class="panel below-body teaching-section club-body">
+      <h2>订单状态流转与审计</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
     </section>`;
 }
 const practiceActionText={
@@ -686,7 +690,7 @@ function bindTodoProjects() {
   const filter=$('#todo-project-filter');
   const refreshPractice=bindPracticeOverview($('#todo-practice-journey'));
   const refreshDeliveries=bindPracticeDeliveries($('#todo-practice-deliveries'));
-  for(const track of ['order-launch','order-api','order-file','order-trace','order-write']){
+  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle']){
     bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();refreshDeliveries();});
   }
   const matches=$('#todo-project-match');

@@ -36,6 +36,7 @@ import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
 import {practiceRunJournal} from './lib/practice-run-journal.mjs';
 import {collectPracticeCapabilityEvidence} from './lib/practice-capability-evidence.mjs';
+import {buildEngineeringRoute} from './lib/practice-route.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -258,7 +259,7 @@ async function handle(req, res, url, principal) {
           });
           return json(res,200,{version:1,items:snapshot});
         }
-        return json(res,200,{items});
+        return json(res,200,url.searchParams.get('route')==='1'?{items,route:buildEngineeringRoute(items)}:{items});
       }
       if (req.method==='GET'&&practiceTrack){
         const progress=await practiceProgress(practiceTrack);
@@ -618,7 +619,7 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-capabilities.js':'practice-capabilities.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-capabilities.js':'practice-capabilities.js', '/practice-route.js':'practice-route.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);

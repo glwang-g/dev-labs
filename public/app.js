@@ -8,6 +8,7 @@ import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
 import {bindPracticeRunJournal,practiceRunMarkup} from './practice-run-journal.js';
 import {bindPracticeCapabilities,practiceCapabilitiesMarkup} from './practice-capabilities.js';
+import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
@@ -419,6 +420,7 @@ function todo() {
       <a href="#todo-assignments">指定补练（${assignments.length}）</a>
       <a href="#todo-retest">延迟复测</a><a href="#todo-projects">工程项目</a>
       <a href="#todo-practice-journey">工程练习续学</a>
+      <a href="#todo-practice-route">工程练习路线</a>
       <a href="#todo-practice-deliveries">工程交付</a>
       <a href="#todo-practice-runs">工程验收记录</a>
       <a href="#todo-practice-capabilities">工程能力证据图</a>
@@ -466,6 +468,7 @@ function todo() {
       <ul class="learning-list" data-practice-overview></ul>
       <button data-practice-export>下载续学进度 JSON</button>
     </section>
+    ${practiceRouteMarkup()}
     <section id="todo-practice-deliveries" class="panel below-body teaching-section club-body">
       <h2>订单工程交付</h2>
       <form class="actions" data-practice-delivery-search>
@@ -528,7 +531,7 @@ function downloadPracticeJson(snapshot,filename) {
   link.href=url;link.download=filename;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function bindPracticeOverview(section) {
+function bindPracticeOverview(section,route) {
   const status=section.querySelector('[data-practice-status]');
   const list=section.querySelector('[data-practice-overview]');
   const download=section.querySelector('[data-practice-export]');
@@ -536,14 +539,15 @@ function bindPracticeOverview(section) {
   const refresh=async()=>{
     const requestVersion=++version;
     try{
-      const {items}=await request('/api/practice-journey');
+      const {items,route:recommended}=await request('/api/practice-journey?route=1');
       if(!section.isConnected||requestVersion!==version)return;
       list.innerHTML=items.map(item=>`<li><div><a href="#todo-${esc(item.track)}">${esc(item.title)}</a>
         <p class="muted">${esc(practiceActionLabel(item))}</p></div></li>`).join('');
       status.textContent='';
       status.hidden=true;
+      route.show(recommended);
     }catch(error){
-      if(section.isConnected&&requestVersion===version){status.hidden=false;status.textContent=error.message;}
+      if(section.isConnected&&requestVersion===version){status.hidden=false;status.textContent=error.message;route.fail(error);}
     }
   };
   download.onclick=async()=>{
@@ -715,7 +719,8 @@ function bindPracticeTrack(launch,track,refreshOverview) {
 function bindTodoProjects() {
   const section=$('#todo-projects');
   const filter=$('#todo-project-filter');
-  const refreshPractice=bindPracticeOverview($('#todo-practice-journey'));
+  const practiceRoute=bindPracticeRoute($('#todo-practice-route'),{escape:esc,download:downloadPracticeJson});
+  const refreshPractice=bindPracticeOverview($('#todo-practice-journey'),practiceRoute);
   const deliverySection=$('#todo-practice-deliveries');
   const deliveries=bindPracticeDeliveries(deliverySection);
   const runSection=$('#todo-practice-runs');

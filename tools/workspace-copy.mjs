@@ -5,6 +5,7 @@ import {copyWorkspace} from '../lib/workspace-copy.mjs';
 import {verifyWorkspaceManifest,writeWorkspaceManifest} from '../lib/workspace-manifest.mjs';
 import {inspectWorkspace,workspaceReadiness} from '../lib/workspace-inspection.mjs';
 import {compareWorkspaceBackups,previewWorkspaceRestore,restoreWorkspace} from '../lib/workspace-recovery.mjs';
+import {inspectOrderPracticeTree,summarizeOrderPracticeTree} from '../lib/practice-workspace-inspection.mjs';
 
 const execute=promisify(execFile);
 async function command(bin,args,options={}) {
@@ -44,8 +45,14 @@ try {
     if (flags.length) json(result);
     else console.log('恢复完成。可用新目录启动 DevLabs。');
   } else if (destination&&!flags.length&&action==='backup') {
-    await copyWorkspace(from,path.resolve(destination),writeWorkspaceManifest);
+    let practices;
+    await copyWorkspace(from,path.resolve(destination),async target=>{
+      await writeWorkspaceManifest(target);
+      practices=summarizeOrderPracticeTree(await inspectOrderPracticeTree(target));
+    });
     console.log('备份已写入新目录。');
+    if(practices.needsRelocation)console.log(practices.needsRelocation+' 个练习工作树会在恢复时重新定位。');
+    if(practices.blocking)console.log('部分订单练习工作树需要检查，可用 inspect 查看。');
   } else if (destination&&!flags.length&&action==='preview') {
     const result=await previewWorkspaceRestore(from,path.resolve(destination),command);
     json(result);
@@ -57,6 +64,7 @@ try {
   }
 } catch (error) {
   if (error.integrity) json(error.integrity);
+  if (error.practices) json(error.practices);
   console.error(error.message);
   process.exitCode=1;
 }

@@ -87,6 +87,15 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     await t2('state',null,403,a.id);
     await t2('project-evidence',null,403,a.id);
     await t2('project-evidence?progress=1',null,403,a.id);
+    const journalQ=(await s1('route',{action:'practice'})).route.question;
+    await s1('route',{action:'answer',questionId:journalQ.id,answer:'journal-owner-evidence'});
+    const journal=(await s1('route-journal')).entries[0];
+    assert.equal(journal.unitId,'values');
+    assert.deepEqual((await t1('route-journal',null,200,a.id)).entries[0],journal);
+    assert.equal((await t1('route-journal?record='+journal.id,null,200,a.id)).record.answer,'journal-owner-evidence');
+    await t2('route-journal?record='+journal.id,null,403,a.id);
+    await s2('route-journal?record='+journal.id,null,400);
+    await t1('route-journal',{record:journal.id},403,a.id);
     const engineering=await t1('project-evidence',null,200,a.id);
     assert.equal(engineering.projects[0].id,'club');
     assert.ok(engineering.events.some(event=>event.project==='club'&&event.kind==='check'));
@@ -159,6 +168,7 @@ test('anonymous practice and two pairs of accounts enforce workspace and relatio
     assert.equal((await s2('club-project',{action:'open'})).feedback,undefined);
     await s2('club-project',{action:'save',step:0,code:'cross-account'},409,null,a.id);
     await s1('relationships',{action:'end',id});
+    await t1('route-journal?record='+journal.id,null,403,a.id);
     await t1('project-evidence?verify=1',null,403,a.id);
     await t1('project-evidence?progress=1',null,403,a.id);
     await t1('state',null,403,a.id);

@@ -14,6 +14,7 @@ import {upgradeDebug} from './lib/debug-upgrade.mjs';
 import {upgradeAggregate} from './lib/aggregate-upgrade.mjs';
 import {archiveAssessment,publicTeaching,teachingReport,handleTeaching} from './lib/teaching-service.mjs';
 import {handleRoute,publicRoute} from './lib/route-service.mjs';
+import {routeJournal} from './lib/route-journal.mjs';
 import {handleUnit} from './lib/unit-service.mjs';
 import {publicUnit} from './lib/branch-unit.mjs';
 import { initialWorld, advanceWorld, replayWorld, evaluateWorld } from './public/order-world.js';
@@ -180,6 +181,7 @@ async function handle(req, res, url, principal) {
       }));
       if (req.method==='GET'&&url.pathname==='/api/runtime-check') return json(res,200,{python:await inspectPython(runCommand)});
       if (req.method==='GET'&&url.pathname==='/api/portfolio') return json(res,200,{items:portfolioItems(state)});
+      if (req.method==='GET'&&url.pathname==='/api/route-journal') return json(res,200,routeJournal(state,url.searchParams));
       if (req.method === 'GET' && url.pathname === '/api/experiment/export') {
         const session=state.experiments?.[url.searchParams.get('id')]; if(!session) throw new Error('实验不存在');
         res.setHeader('content-disposition','attachment; filename="order-experiment.json"'); return json(res,200,{session,world:replayWorld(session)});
@@ -522,7 +524,7 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/project-evidence.js':'project-evidence.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/': 'index.html', '/app.js': 'app.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);
@@ -731,7 +733,7 @@ export function createServer({ accountMode = false, trial } = {}) {
       let owner=principal;
       if (principal.role==='teacher') {
         const learnerId=req.headers['x-devlabs-learner'];
-        const teacherAccess=req.method==='GET' && ['/api/state','/api/teaching','/api/project-evidence'].includes(url.pathname)
+        const teacherAccess=req.method==='GET' && ['/api/state','/api/teaching','/api/project-evidence','/api/route-journal'].includes(url.pathname)
           || req.method==='POST' && ['/api/teaching','/api/club-feedback','/api/club-pilot'].includes(url.pathname);
         if (!teacherAccess || typeof learnerId!=='string' || !accounts.active(learnerId,principal.id)) {
           return json(res,403,{error:'只能查看和指导与你已绑定的学生。'});

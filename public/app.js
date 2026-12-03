@@ -4,6 +4,7 @@ import {bindInventory} from './inventory-transfer.js';
 import {bindInventoryRetest} from './inventory-retest.js';
 import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
+import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
@@ -34,7 +35,7 @@ function savePreference(key, value) {
 }
 const teacherPage = new URLSearchParams(location.search);
 const requestedView=teacherPage.get('view');
-const studentBookmarks=['todo','route','starter','portfolio','inventory-retest','inventory-port','project-evidence'];
+const studentBookmarks=['todo','route','starter','portfolio','inventory-retest','inventory-port','project-evidence','evidence'];
 const studentBookmark=!accountSession.trial&&studentBookmarks.includes(requestedView)&&teacherPage.get('workspace')!=='teacher';
 let pendingLab=accountSession.trial||accountSession.principal?.role==='teacher' ? null : teacherPage.get('lab');
 let workspace = accountSession.enabled ? (accountSession.principal.role==='teacher'?'teacher':'student') :
@@ -46,7 +47,7 @@ const workspaceDrafts = new Map();
 let clubFeedbackDraft = { note: '', requestId: null };
 const extensionViews=['device','starter','followups','portfolio','custom-teacher','custom-student'];
 const directViews=workspace==='teacher'?['club-pilot','teaching','guide','followups','custom-teacher',
-  ...(!accountSession.trial?['project-evidence']:[])]:['device','guide',...(studentBookmark?studentBookmarks:[])];
+  ...(!accountSession.trial?['project-evidence','evidence']:[])]:['device','guide',...(studentBookmark?studentBookmarks:[])];
 let focusPilot=false;
 let pendingClubTarget=null;
 let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : directViews.includes(requestedView) ? requestedView : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
@@ -152,7 +153,7 @@ function inventoryRetestTodo(retest) {
 function layout(content) {
   const config=workspaces[workspace];
   const pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching','club-pilot','guide','followups'].includes(x.id)||
-    x.id==='project-evidence'&&!accountSession.trial):
+    ['project-evidence','evidence'].includes(x.id)&&!accountSession.trial):
     accountSession.trial?config.pages.filter(x=>['club','guide'].includes(x.id)):config.pages.filter(x=>!x.hidden);
   const page=config.pages.find(p=>p.id===view);
   return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机单学员 · JavaScript 路线<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
@@ -186,12 +187,12 @@ async function navigateWorkspace(nextWorkspace, nextView) {
         const bookmark=workspace==='student'&&studentBookmarks.includes(view);
         if (bookmark||studentBookmarks.includes(new URLSearchParams(location.search).get('view'))||workspace==='teacher'||view==='club') {
           history.replaceState(null,'',location.pathname+(bookmark?'?view='+view:
-            view==='project-evidence'?'?view=project-evidence&workspace=teacher':''));
+            ['project-evidence','evidence'].includes(view)?'?view='+view+'&workspace=teacher':''));
         }
       } else {
         const url=new URL(location.href);
-        if (view==='project-evidence'||url.searchParams.get('view')==='project-evidence') {
-          url.searchParams.delete('event');
+        if ([view,url.searchParams.get('view')].some(item=>['project-evidence','evidence'].includes(item))) {
+          for(const key of ['event','record','unit','category','status','from','to'])url.searchParams.delete(key);
           url.searchParams.set('view',view);
           history.replaceState(null,'',url);
         }
@@ -512,7 +513,7 @@ function bindTodoProjects() {
 }
 function evidence() {
   const attempts = [...data.state.attempts].reverse();
-  return `<div class="intro"><div><div class="eyebrow">${workspace==='teacher'?'LEARNING RECORDS':'YOUR LEARNING JOURNAL'}</div><h1>${workspace==='teacher'?'查看学习过程与考核表现。':'回看每一次尝试与进步。'}</h1><p>每次运行、提示使用和提交解释分别记录。</p></div><a class="button-link" href="/api/export" download>导出学习日志 JSON ↓</a></div><div class="callout amber">这里记录的是本机练习行为。测试通过不等于理解，关闭平台 AI 也不能证明没有使用外部帮助。记录按题型区分基础练习、简短检查和解释提交，基础练习不要求逐题解释。</div><br>${workspace==='student'?studentFeedbackMarkup(data.state.teaching,Boolean(data.state.route?.exam&&!data.state.route.exam.finished&&!data.state.route.exam.paused)):'<div class="actions"><button data-view="teaching">查看完整路线作答与教师跟进</button></div><br>'}${renderRouteLog()}${renderUnitLog()}<section class="panel table-wrap">${attempts.length ? `<table class="evidence-table"><thead><tr><th>任务 / 时间</th><th>结果</th><th>帮助</th><th>理解证据</th></tr></thead><tbody>${attempts.map(a => { const t = data.tasks.find(t => t.id === a.id), review = data.state.reviews[a.attemptId]; return `<tr><td><strong>${esc(t.title)}</strong><br><span class="muted">${new Date(a.at).toLocaleString('zh-CN')}</span><br><span class="muted">${a.sourceHash.slice(0, 12)}</span></td><td><span class="${a.passed ? 'passed' : 'failed'}">${a.passed ? '测试通过' : '待修复'}</span><br>${a.submitted ? '已提交' : '练习运行'}${a.retest ? ' · 延迟复测' : ''}</td><td>提示 ${a.hintsUsed} · AI ${a.aiUses}<br>${a.independent ? '独立任务，待核实' : '辅助训练'}</td><td>${esc(a.completion?.mode === 'direct' ? '基础练习，无需逐题解释' : a.completion?.mode === 'check' ? '简短检查：' + (a.completion.checkPassed === true ? '正确' : a.completion.checkPassed === false ? '待重新判断' : '尚未确认') + (a.completion.checkAnswer ? ' · ' + (t.completion?.choices?.find(c => c.id === a.completion.checkAnswer)?.text || a.completion.checkAnswer) : '') : a.explanation || '尚未填写解释')}<br><span class="muted">${a.review === 'not-required' ? '本题无需逐题人工复核' : review ? review.verdict === 'confirmed' ? '人工已记录理解证据' : '人工建议继续补练' : '解释尚未复核'}</span></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">还没有运行记录。从 S0 的第一笔订单开始。</div>'}</section>`;
+  return `<div class="intro"><div><div class="eyebrow">${workspace==='teacher'?'LEARNING RECORDS':'YOUR LEARNING JOURNAL'}</div><h1>${workspace==='teacher'?'查看学习过程与考核表现。':'回看每一次尝试与进步。'}</h1><p>每次运行、提示使用和提交解释分别记录。</p></div>${accountSession.learnerId?'':'<a class="button-link" href="/api/export" download>导出学习日志 JSON ↓</a>'}</div><div class="callout amber">这里记录的是本机练习行为。测试通过不等于理解，关闭平台 AI 也不能证明没有使用外部帮助。记录按题型区分基础练习、简短检查和解释提交，基础练习不要求逐题解释。</div><br>${workspace==='student'?studentFeedbackMarkup(data.state.teaching,Boolean(data.state.route?.exam&&!data.state.route.exam.finished&&!data.state.route.exam.paused)):'<div class="actions"><button data-view="teaching">查看完整路线作答与教师跟进</button></div><br>'}<section class="panel below-body club-body" id="route-journal-root"></section><br>${renderRouteLog()}${accountSession.learnerId?'':renderUnitLog()}<section class="panel table-wrap">${attempts.length ? `<table class="evidence-table"><thead><tr><th>任务 / 时间</th><th>结果</th><th>帮助</th><th>理解证据</th></tr></thead><tbody>${attempts.map(a => { const t = data.tasks.find(t => t.id === a.id), review = data.state.reviews[a.attemptId]; return `<tr><td><strong>${esc(t.title)}</strong><br><span class="muted">${new Date(a.at).toLocaleString('zh-CN')}</span><br><span class="muted">${a.sourceHash.slice(0, 12)}</span></td><td><span class="${a.passed ? 'passed' : 'failed'}">${a.passed ? '测试通过' : '待修复'}</span><br>${a.submitted ? '已提交' : '练习运行'}${a.retest ? ' · 延迟复测' : ''}</td><td>提示 ${a.hintsUsed} · AI ${a.aiUses}<br>${a.independent ? '独立任务，待核实' : '辅助训练'}</td><td>${esc(a.completion?.mode === 'direct' ? '基础练习，无需逐题解释' : a.completion?.mode === 'check' ? '简短检查：' + (a.completion.checkPassed === true ? '正确' : a.completion.checkPassed === false ? '待重新判断' : '尚未确认') + (a.completion.checkAnswer ? ' · ' + (t.completion?.choices?.find(c => c.id === a.completion.checkAnswer)?.text || a.completion.checkAnswer) : '') : a.explanation || '尚未填写解释')}<br><span class="muted">${a.review === 'not-required' ? '本题无需逐题人工复核' : review ? review.verdict === 'confirmed' ? '人工已记录理解证据' : '人工建议继续补练' : '解释尚未复核'}</span></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">还没有运行记录。从 S0 的第一笔订单开始。</div>'}</section>`;
 }
 function pilot() {
   return `<div class="intro"><div><div class="eyebrow">PILOT OBSERVATION</div><h1>${data.state.participantKind === 'maintainer-selftrial' ? '维护者完整体验记录' : '记录真实的学习表现。'}</h1><p>一位学员一个数据目录；不填写虚构记录，不将测试结果代替试教。</p></div><a class="button-link" href="/api/export" download>导出本机试教与学习日志</a></div><section class="panel teaching-section"><div class="below-body"><h2>完整路线试教观察</h2><p>按能力单元或某次考核记录现场表现，观察会同步给学生，并可关联指定补练。</p><button data-view="teaching">进入完整路线学习详情</button></div></section><h2>体验路线观察</h2><section class="panel"><div class="below-body"><form id="pilot-form"><label class="field-label">观察关卡<select name="taskId" class="text-field">${data.tasks.map(t=>`<option value="${t.id}">${esc(t.title)}</option>`).join('')}</select></label><label class="field-label">观察类型<select name="kind" class="text-field"><option value="baseline">开始前基线</option><option value="difficulty">训练卡点</option><option value="transfer">陌生变式</option><option value="delayed">一周后复测</option></select></label><label class="field-label">实际表现<select name="outcome" class="text-field"><option value="not-observed">尚未观察到</option><option value="pass">展示了目标能力</option><option value="needs-practice">需要补练</option></select></label><label class="field-label">实际帮助<select name="help" class="text-field"><option value="none">没有帮助</option><option value="hint">教师或内置提示</option><option value="ai">AI 辅助</option><option value="external">外部材料或其他帮助</option></select></label><label class="field-label">具体观察<textarea name="note" class="text-field" rows="3" placeholder="记录原话、操作、出错位置和追问结果，避免只写“懂了”。"></textarea></label><button type="button" id="pilot-save" class="primary">保存观察</button></form></div></section><section class="panel"><div class="below-body">${(data.state.pilot||[]).length ? data.state.pilot.map(o=>`<p><strong>${esc(o.taskId)} · ${esc(o.kind)} · ${esc(o.outcome)}</strong><br>${esc(o.note)}<br><span class="muted">${esc(o.at)} · 帮助 ${esc(o.help)}</span></p>`).join('') : '<p>尚无真实试教记录。请在实际观察学生后填写。</p>'}</div></section>`;
@@ -605,6 +606,7 @@ function bind() {
   if(view==='inventory-retest'){viewController=bindInventoryRetest({post,deviceStore,projectPath:data.projectPath});return;}
   if(view==='inventory-port'){viewController=bindInventoryPort({post,deviceStore,projectPath:data.projectPath});return;}
   if(view==='project-evidence'){viewController=bindProjectEvidence({teacher:workspace==='teacher'});return;}
+  if(view==='evidence'){viewController=bindRouteJournal($('#route-journal-root'),{teacher:workspace==='teacher'});return;}
   if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route'),
     onRetest:retest=>{
       $('#retest-todo').innerHTML=retestTodo(retest);

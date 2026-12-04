@@ -33,6 +33,8 @@ import {orderReconciliationWorkspace} from './lib/order-reconciliation-workspace
 import {orderReconciliationEvidence} from './lib/order-reconciliation-evidence.mjs';
 import {inventoryRustWorkspace} from './lib/inventory-rust-workspace.mjs';
 import {inventoryRustEvidence} from './lib/inventory-rust-evidence.mjs';
+import {orderOutboxWorkspace} from './lib/order-outbox-workspace.mjs';
+import {orderOutboxEvidence} from './lib/order-outbox-evidence.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
@@ -205,6 +207,7 @@ const practiceTracks={
   '/api/order-lifecycle':{directory:path.join(DATA,'order-lifecycle'),read:orderLifecycleEvidence.read,prepare:orderLifecycleWorkspace.prepare},
   '/api/order-batch':{directory:path.join(DATA,'order-batch'),read:orderBatchEvidence.read,prepare:orderBatchWorkspace.prepare},
   '/api/order-reconciliation':{directory:path.join(DATA,'order-reconciliation'),read:orderReconciliationEvidence.read,prepare:orderReconciliationWorkspace.prepare},
+  '/api/order-outbox':{directory:path.join(DATA,'order-outbox'),read:orderOutboxEvidence.read,prepare:orderOutboxWorkspace.prepare},
   '/api/inventory-rust':{directory:path.join(DATA,'inventory-rust'),read:inventoryRustEvidence.read,
     prerequisite:()=>state.inventoryRetest?.commit,
     prepare:directory=>inventoryRustWorkspace.prepare(directory,path.join(DATA,'inventory-retest'),state.inventoryRetest?.commit)}

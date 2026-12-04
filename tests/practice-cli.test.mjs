@@ -26,7 +26,7 @@ test('engineering CLI discovery reports the curriculum and exposes only actual t
 test('unified terminal entry provides discoverable help and delegates lab listing to the existing command',()=>{
  const manifest=JSON.parse(run('practice','list','--json'));
  assert.equal(manifest.format,'devlabs-practice-cli-1');
- assert.equal(manifest.catalog.length,9);
+ assert.equal(manifest.catalog.length,10);
  assert.match(run('practice','help','order-api'),/baseline/);
  assert.deepEqual(JSON.parse(run('practice','help','order-reconciliation','--json')),describePracticeCli('order-reconciliation'));
  assert.deepEqual(JSON.parse(run('practice','order-batch','labs')),JSON.parse(run('order-batch','labs')));

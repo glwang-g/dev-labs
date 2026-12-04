@@ -364,6 +364,8 @@ Python 交付后开放「两笔订单并行撤销」独立迁移，通过七天�
 
 Rust 练习需要 Rust 和 Cargo 1.85 或以上，可用 `node tools/practice.mjs inventory-rust preflight` 预检。练习 crate 使用标准库与锁文件，验收用 Cargo 的离线锁定模式，另记 Rust 与 Cargo 的实际版本。命令行可用 `node tools/practice.mjs inventory-rust prepare 新目录 JavaScript仓库根目录 完整交付SHA` 创建，再用 `lab 仓库根目录 model` 打开首个工作树。平台启动仍使用 Node.js 和 Git。
 
+完成 S2 后可从「学习待办」进入「订单事件投递与去重」，建议先做订单安全重试和状态流转。三个 Lab 练习事件身份、按订单排序的退避重试，以及持久化回执与重启恢复。练习以显式时钟推进，每次尝试发出真实回环 HTTP 请求。独立验收模拟接收方落盘后连接中断，七天复测增加二次退避和跨订单推进。训练、独立验收、复测和 Git 交付分别留档，续学与补练读取既有证据。可运行 `node tools/practice.mjs order-outbox prepare 新目录` 创建练习。 [练习说明](templates/order-outbox/README.md)
+
 库存反例独立迁移和延迟复测各有待办入口，链接定位到对应任务。已开始的独立任务优先提示继续，待开放复测按最早日期推荐。
 
 工程待办可按当前可做、等待开放和已完成筛选。回到前台时刷新开放状态，达到开放时间后原页更新。日期与剩余时间按当前浏览器时区显示，开放条件由服务端核对。学习待办和工程时间线都可下载工程进度 JSON，其中列出各项任务状态与已知开放日期。

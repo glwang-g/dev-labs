@@ -516,6 +516,10 @@ function todo() {
       <h2>订单对账快照</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
     </section>
+    <section id="todo-order-outbox" class="panel below-body teaching-section club-body">
+      <h2>订单事件投递与去重</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
+    </section>
     <section id="todo-inventory-rust" class="panel below-body teaching-section club-body">
       <h2>Rust 库存迁移</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
@@ -756,7 +760,7 @@ function bindTodoProjects() {
     request,escape:esc,download:downloadPracticeJson,
     openRun:id=>{runSection.scrollIntoView();runs.show(id);}
   });
-  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle','order-batch','order-reconciliation','inventory-rust']){
+  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle','order-batch','order-reconciliation','order-outbox','inventory-rust']){
     bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();deliveries.search();runs.refresh();refreshCapabilities();});
   }
   const matches=$('#todo-project-match');

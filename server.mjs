@@ -31,6 +31,8 @@ import {orderBatchWorkspace} from './lib/order-batch-workspace.mjs';
 import {orderBatchEvidence} from './lib/order-batch-evidence.mjs';
 import {orderReconciliationWorkspace} from './lib/order-reconciliation-workspace.mjs';
 import {orderReconciliationEvidence} from './lib/order-reconciliation-evidence.mjs';
+import {inventoryRustWorkspace} from './lib/inventory-rust-workspace.mjs';
+import {inventoryRustEvidence} from './lib/inventory-rust-evidence.mjs';
 import {collectPracticeJourney,practiceJourney} from './lib/practice-journey.mjs';
 import {summarizeOrderRegression} from './lib/order-regression.mjs';
 import {createPracticeDeliveryService} from './lib/practice-deliveries.mjs';
@@ -202,13 +204,17 @@ const practiceTracks={
   '/api/order-write':{directory:path.join(DATA,'order-write'),read:orderWriteEvidence.read,prepare:orderWriteWorkspace.prepare},
   '/api/order-lifecycle':{directory:path.join(DATA,'order-lifecycle'),read:orderLifecycleEvidence.read,prepare:orderLifecycleWorkspace.prepare},
   '/api/order-batch':{directory:path.join(DATA,'order-batch'),read:orderBatchEvidence.read,prepare:orderBatchWorkspace.prepare},
-  '/api/order-reconciliation':{directory:path.join(DATA,'order-reconciliation'),read:orderReconciliationEvidence.read,prepare:orderReconciliationWorkspace.prepare}
+  '/api/order-reconciliation':{directory:path.join(DATA,'order-reconciliation'),read:orderReconciliationEvidence.read,prepare:orderReconciliationWorkspace.prepare},
+  '/api/inventory-rust':{directory:path.join(DATA,'inventory-rust'),read:inventoryRustEvidence.read,
+    prerequisite:()=>state.inventoryRetest?.commit,
+    prepare:directory=>inventoryRustWorkspace.prepare(directory,path.join(DATA,'inventory-retest'),state.inventoryRetest?.commit)}
 };
 const practiceAllowed=()=>Boolean(state.route?.stages?.S2?.passed||state.route?.stages?.S2?.reviewPassed);
-async function practiceProgress({directory,read}){
+async function practiceProgress({directory,read,prerequisite}){
   if(!practiceAllowed())return {status:'locked'};
   const present=await fs.lstat(directory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-  if(!present)return {status:'available'};
+  if(!present)return prerequisite&&!prerequisite()?
+    {status:'locked',reason:'请先完成 JavaScript 网页库存复测，取得 Git 对照提交。'}:{status:'available'};
   if(!present.isDirectory())throw new Error('工程练习目录无效。');
   const {records,issues,dueAt,available}=await read(directory);
   return {status:records.some(item=>item.mode==='delivery')?'completed':'started',
@@ -328,6 +334,7 @@ async function handle(req, res, url, principal) {
           if (practiceTrack) {
             if(body.action!=='prepare'||!practiceAllowed())return json(res,403,{error:'完成 S2 阶段考核后可开始工程练习。'});
             const current=await practiceProgress(practiceTrack);
+            if(current.status==='locked')return json(res,403,{error:current.reason||'该练习尚未开放。'});
             if(current.status==='available')await practiceTrack.prepare(practiceTrack.directory);
             return json(res,200,await practiceProgress(practiceTrack));
           }

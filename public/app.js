@@ -515,6 +515,10 @@ function todo() {
     <section id="todo-order-reconciliation" class="panel below-body teaching-section club-body">
       <h2>订单对账快照</h2><p data-launch-status role="status">正在读取练习进度…</p>
       <div data-launch-content></div>
+    </section>
+    <section id="todo-inventory-rust" class="panel below-body teaching-section club-body">
+      <h2>Rust 库存迁移</h2><p data-launch-status role="status">正在读取练习进度…</p>
+      <div data-launch-content></div>
     </section>`;
 }
 const practiceActionText={
@@ -522,9 +526,9 @@ const practiceActionText={
   assess:'保存最后一个 Lab 后运行独立验收',deliver:'登记已验收的 Git 提交',retest:'开始延迟复测',
   scheduled:'等待延迟复测',complete:'已交付并通过延迟复测',error:'暂时无法读取此练习'
 };
-function practiceActionLabel({next,labs=[]}) {
+function practiceActionLabel({next,labs=[],reason}) {
   const lab=labs.find(item=>item.id===next.lab);
-  const title=next.retry?(next.id==='assess'?'重试独立验收':'重试延迟复测'):practiceActionText[next.id];
+  const title=next.retry?(next.id==='assess'?'重试独立验收':'重试延迟复测'):(reason??practiceActionText[next.id]);
   if(next.id==='scheduled'&&next.dueAt)return title+' · '+projectDueText(next.dueAt,'scheduled');
   return lab?title+' · '+lab.title:title;
 }
@@ -688,7 +692,7 @@ function bindPracticeTrack(launch,track,refreshOverview) {
       if(prepare)await request('/api/'+track,{action:'prepare'});
       const progress=await request('/api/'+track+'?journey=1');
       if(!launch.isConnected)return;
-      launchStatus.textContent=launchLabels[progress.status];
+      launchStatus.textContent=progress.reason??launchLabels[progress.status];
       launchContent.replaceChildren();
       if(progress.issues?.length)launchElement('p',progress.issues.length+' 份回执不可读取，可在工程验收记录核对。');
       if(progress.status==='available')launchElement('button','创建练习仓库').onclick=()=>loadLaunch(true,true);
@@ -752,7 +756,7 @@ function bindTodoProjects() {
     request,escape:esc,download:downloadPracticeJson,
     openRun:id=>{runSection.scrollIntoView();runs.show(id);}
   });
-  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle','order-batch','order-reconciliation']){
+  for(const track of ['order-launch','order-api','order-file','order-trace','order-write','order-lifecycle','order-batch','order-reconciliation','inventory-rust']){
     bindPracticeTrack($('#todo-'+track),track,()=>{refreshPractice();deliveries.search();runs.refresh();refreshCapabilities();});
   }
   const matches=$('#todo-project-match');

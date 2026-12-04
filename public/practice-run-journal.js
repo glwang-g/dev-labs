@@ -18,6 +18,9 @@ export function practiceEnvironmentChangeText({field,before,after,status}){
   environmentValue(field,before)+' → '+environmentValue(field,after)+'）';
 }
 const runtimeLabels={
+ 'rust-toolchain-unavailable':'需要 Rust 和 Cargo 1.85 或以上版本。',
+ 'rust-build-interrupted':'Rust 编译未完成，可以重试。',
+ 'rust-build-failed':'Rust 编译失败，请在 Lab 目录运行 Cargo 查看编译诊断。',
  'submission-syntax':'提交的代码存在语法错误。',
  'service-start-timeout':'本机服务未在时限内发出启动回执，可以重试。',
  'service-start-exit':'本机服务在启动完成前退出，可以重试。',
@@ -124,6 +127,8 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
    detail.innerHTML=`<h3>${esc(entry.labTitle??entry.title)} · ${esc(modeLabels[entry.mode])}</h3>
     <p>${esc(statusLabels[entry.status])} · ${esc(dateLabel(entry.at))}</p>${commit}
     <p>${esc(practiceEnvironmentText(entry.environment))}</p>
+    ${entry.baselineCommit?`<p>JavaScript 对照提交 <code>${esc(entry.baselineCommit)}</code></p>`:''}
+    ${entry.toolchain?`<p>Rust ${esc(entry.toolchain.rustc??'未取得')} · Cargo ${esc(entry.toolchain.cargo??'未取得')}</p>`:''}
     ${entry.diagnostic?`<p>${esc(practiceRuntimeText(entry.diagnostic))}</p>`:''}
     ${entry.checks.length?`<ul>${entry.checks.map(check=>`<li><code>${esc(check.rule)}</code> · ${esc(statusLabels[check.status])}</li>`).join('')}</ul>`:'<p>这条记录没有检查明细。</p>'}
     ${remedies.length?`<h4>匹配补练</h4><ul>${remedies.map(item=>`<li>${esc(item.task)}${item.success?' '+esc(item.success):''}</li>`).join('')}</ul>`:''}

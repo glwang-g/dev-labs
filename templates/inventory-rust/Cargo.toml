@@ -1,0 +1,12 @@
+[package]
+name = "inventory-rust"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+path = "inventory.rs"
+
+[[bin]]
+name = "inventory-rust"
+path = "main.rs"

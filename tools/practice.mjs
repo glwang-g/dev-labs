@@ -1,9 +1,9 @@
 import {spawn} from 'node:child_process';
 import {constants} from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {describePracticeCli,listPracticeCli,resolvePracticeCliInvocation} from '../lib/practice-cli.mjs';
+import {describePracticeCli,inspectPracticeCli,inspectPracticeCliOverview,listPracticeCli,resolvePracticeCliInvocation} from '../lib/practice-cli.mjs';
 
-const usage='用法：node tools/practice.mjs list [--json] | help 练习 [--json] | 练习 命令 [参数]';
+const usage='用法：node tools/practice.mjs list [--json] | help 练习 [--json] | overview 学员目录 | 练习 命令 [参数] | package verify|restore 包文件 [参数]';
 const [track,action,...parameters]=process.argv.slice(2);
 const json=value=>process.stdout.write(JSON.stringify(value,null,2)+'\n');
 
@@ -31,9 +31,14 @@ try{
    for(const command of item.actions)console.log('  '+[item.track,command.id,...command.parameters].join(' ')+'  '+command.description);
    console.log('Lab：'+item.labs.map(({id})=>id).join('、'));
   }
+ }else if(track==='overview'&&action&&!parameters.length){
+  json(await inspectPracticeCliOverview(action));
+ }else if(track==='package'&&['verify','restore'].includes(action)){
+  process.exitCode=await run('practice-delivery.mjs',[action,...parameters]);
  }else{
   const resolved=resolvePracticeCliInvocation(track,action,parameters);
-  process.exitCode=await run(resolved.script,resolved.arguments);
+  if(resolved.status)json(await inspectPracticeCli(track,resolved.directory));
+  else process.exitCode=await run(resolved.script,resolved.arguments);
  }
 }catch(error){
  console.error(error.message);

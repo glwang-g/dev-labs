@@ -708,6 +708,11 @@ function bindPracticeTrack(launch,track,refreshOverview) {
         }
         launchElement('button','刷新练习记录').onclick=()=>loadLaunch(false,true);
       }
+      if(progress.status!=='locked'){
+        const help=launchElement('details','');
+        launchElement('summary','查看终端帮助',help);
+        launchElement('pre','node tools/practice.mjs help '+track,help).className='terminal';
+      }
     }catch(error){if(launch.isConnected)launchStatus.textContent=error.message;}
     finally{
       buttons.forEach(button=>button.disabled=false);

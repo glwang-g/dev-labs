@@ -209,9 +209,10 @@ async function practiceProgress({directory,read}){
   const present=await fs.lstat(directory).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
   if(!present)return {status:'available'};
   if(!present.isDirectory())throw new Error('工程练习目录无效。');
-  const {records,dueAt,available}=await read(directory);
+  const {records,issues,dueAt,available}=await read(directory);
   return {status:records.some(item=>item.mode==='delivery')?'completed':'started',
-    directory,records:records.map(({observations,...entry})=>entry),dueAt,available};
+    directory,records:records.map(({observations,...entry})=>entry),dueAt,available,
+    ...(issues.length?{issues}:{})};
 }
 async function practiceProgressForJourney(track,progress){
  const current=progress??await practiceProgress(practiceTracks['/api/'+track]);
@@ -236,7 +237,7 @@ async function handle(req, res, url, principal) {
         return json(res,200,await collectPracticeCapabilityEvidence(track=>practiceProgress(practiceTracks['/api/'+track])));
       }
       if(req.method==='GET'&&url.pathname==='/api/practice-runs'){
-        const read=async track=>(await practiceProgress(practiceTracks['/api/'+track])).records??[];
+        const read=track=>practiceProgress(practiceTracks['/api/'+track]);
         return json(res,200,await practiceRunJournal(read,url.searchParams));
       }
       if(req.method==='GET'&&url.pathname==='/api/practice-deliveries'){

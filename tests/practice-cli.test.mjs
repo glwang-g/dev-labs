@@ -49,6 +49,9 @@ test('unified terminal workflow reads progress and completes a real delivery and
  assert.match(overview.find(item=>item.track==='order-batch').next.command,/^node tools\/practice\.mjs order-batch lab /);
  const starter=batch('lab',root,'preview').directory;
  assert.throws(()=>batch('verify',starter),error=>error.status===1&&JSON.parse(error.stdout).passed===false);
+ const corrupt=path.join(root,'.git','devlabs-batch-evidence','11111111-2222-4333-8444-000000000001.json');
+ await fs.writeFile(corrupt,'{damaged record');
+ assert.equal(batch('status',root).unreadableReceipts,1);
  const lab=batch('lab',root,'overlap').directory;
  await fs.copyFile(new URL('../lib/order-batch-contract.mjs',import.meta.url),path.join(lab,'batch.mjs'));
  const saved=batch('save',lab);
@@ -56,10 +59,12 @@ test('unified terminal workflow reads progress and completes a real delivery and
  assert.equal(batch('deliver',lab).commit,saved.commit);
  assert.equal(batch('status',root).status,'completed');
  assert.deepEqual(batch('evidence',root),JSON.parse(run('order-batch','evidence',root)));
+ assert.equal(batch('evidence',root).issues[0].status,'invalid-json');
  const bundle=path.join(directory,'delivery.json');
  await fs.writeFile(bundle,JSON.stringify(batch('pack',root,saved.commit)));
  assert.equal(cli('package','verify',bundle).integrity,'verified');
  const restored=path.join(directory,'restored');
  assert.equal(cli('package','restore',bundle,restored).restored,true);
  assert.equal(batch('review',restored,saved.commit).status,'passed');
+ assert.equal(await fs.readFile(corrupt,'utf8'),'{damaged record');
 });

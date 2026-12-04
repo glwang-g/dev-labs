@@ -47,6 +47,7 @@ export function bindPracticeRoute(section,{escape:esc,download}){
    <ol class="learning-list">${group.tracks.map(item=>`<li><div>
     <a href="#todo-${esc(item.id)}"><strong>${esc(item.title)}</strong></a>
     <p>${esc(statusNames[item.status])}${item.qualification==='passed'?' · 独立验收通过':''}</p>
+    ${item.unreadableReceipts?`<p>${item.unreadableReceipts} 份回执不可读取。</p>`:''}
     ${['active','scheduled'].includes(item.status)&&task(item.next)?`<p>${esc(task(item.next))}</p>`:''}
     ${item.prerequisites.length?`<p class="muted">建议前置 ${item.prerequisites.map(prior=>
      `<a href="#todo-${esc(prior.id)}">${esc(prior.title)}</a>（${esc(prerequisiteNames[prior.status])}）`).join('、')}</p>`:''}

@@ -36,8 +36,8 @@ try {
   const exercises=checks.filter(check=>!check.passed).map(({rule})=>({rule,...orderLaunchPractice[rule]}));
   console.log(JSON.stringify({lab,exercises},null,2));
  }else if(action==='evidence'){
-  const {records,dueAt,available}=await launchEvidence(directory);
-  console.log(JSON.stringify({records,dueAt,available},null,2));
+  const {records,issues,dueAt,available}=await launchEvidence(directory);
+  console.log(JSON.stringify({records,dueAt,available,...(issues.length?{issues}:{})},null,2));
  }else if(action==='deliver'){
   console.log(JSON.stringify(await deliverLaunch(directory),null,2));
  }else throw new Error(usage);

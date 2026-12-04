@@ -30,8 +30,8 @@ try {
     diagnostic:practiceRuntimeDiagnostic(previous.diagnostic.reason)}:{lab,exercises:(previous?.checks||[]).filter(check=>!check.passed)
     .map(({rule})=>({rule,task:orderBatchPractice[rule]}))};
   }else if(action==='evidence'){
-   const {records,dueAt,available}=await orderBatchEvidence.read(directory);
-   result={records,dueAt,available};
+   const {records,issues,dueAt,available}=await orderBatchEvidence.read(directory);
+   result={records,dueAt,available,...(issues.length?{issues}:{})};
   }else throw new Error(usage);
  }
  console.log(JSON.stringify(result,null,2));

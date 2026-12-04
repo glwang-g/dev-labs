@@ -6,7 +6,7 @@ import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
 import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
-import {bindPracticeRunJournal,practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
+import {bindPracticeRunJournal,practiceReceiptIssueText,practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
 import {bindPracticeCapabilities,practiceCapabilitiesMarkup} from './practice-capabilities.js';
 import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
 import {apiFetch, session as accountSession} from './account-api.js';
@@ -541,7 +541,7 @@ function bindPracticeOverview(section,route) {
     try{
       const {items,route:recommended}=await request('/api/practice-journey?route=1');
       if(!section.isConnected||requestVersion!==version)return;
-      list.innerHTML=items.map(item=>`<li><div><a href="#todo-${esc(item.track)}">${esc(item.title)}</a>
+      list.innerHTML=items.map(item=>`<li><div><a href="#todo-${esc(item.track)}">${esc(item.title)}</a>${item.unreadableReceipts?`<p>${item.unreadableReceipts} 份回执不可读取</p>`:''}
         <p class="muted">${esc(practiceActionLabel(item))}</p></div></li>`).join('');
       status.textContent='';
       status.hidden=true;
@@ -567,7 +567,7 @@ function bindPracticeDeliveries(section) {
   const list=section.querySelector('[data-practice-delivery-list]');
   const detail=section.querySelector('[data-practice-delivery-detail]');
   const integrityLabels={verified:'提交与验收摘要一致',bound:'已有验收回执','receipt-missing':'验收回执缺失',
-    'receipt-mismatch':'验收回执不一致','repository-missing':'练习仓库缺失','commit-missing':'Git 提交缺失',
+    'receipt-mismatch':'验收回执不一致','receipt-unreadable':'验收回执不可读取','repository-missing':'练习仓库缺失','commit-missing':'Git 提交缺失',
     'outside-baseline':'提交不属于练习基线','changed-support':'交付改动了支持文件','source-mismatch':'代码与验收摘要不一致',
     unavailable:'暂时无法核验'};
   const reviewLabels={passed:'通过',failed:'未通过',unavailable:'未取得完整结果'};
@@ -582,7 +582,7 @@ function bindPracticeDeliveries(section) {
       const {delivery,integrity,reviews}=report;
       const others=related.items.filter(item=>item.id!==id);
       detail.innerHTML=`<h3>${esc(delivery.title)}</h3><p><code>${esc(delivery.commit)}</code></p>
-        <p>${esc(integrityLabels[integrity.status])}</p>
+        <p>${esc(integrityLabels[integrity.status])}${integrity.receiptIssue?' · '+esc(practiceReceiptIssueText(integrity.receiptIssue)):''}</p>
         ${integrity.diff?`<details><summary>查看相对基线的差异</summary><pre class="terminal">${esc(integrity.diff)}</pre></details>`:''}
         ${others.length?`<label class="field-label">对照同一练习的交付<select class="text-field" data-practice-compare>
           <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
@@ -636,10 +636,11 @@ function bindPracticeDeliveries(section) {
     const version=++searchVersion;
     status.textContent='正在读取交付…';
     try{
-      const {items,unavailable}=await get({q:new FormData(form).get('query')});
+      const {items,unavailable,incomplete=[]}=await get({q:new FormData(form).get('query')});
       if(!section.isConnected||version!==searchVersion)return;
       status.textContent=(items.length?'找到 '+items.length+' 条交付。':'没有匹配的交付。')+
-        (unavailable.length?' 部分练习记录暂时无法读取。':'');
+        (unavailable.length?' 部分练习记录暂时无法读取。':'')+
+        (incomplete.length?' 部分交付或验收回执不可读取。':'');
       list.innerHTML=items.map((item,index)=>`<li><div><strong>${esc(item.title)}</strong>
         <p><code>${esc(item.commit.slice(0,12))}</code> · ${esc(integrityLabels[item.status])}</p></div>
         <button data-practice-delivery-index="${index}">查看交付</button></li>`).join('');
@@ -676,6 +677,7 @@ function bindPracticeTrack(launch,track,refreshOverview) {
       if(!launch.isConnected)return;
       launchStatus.textContent=launchLabels[progress.status];
       launchContent.replaceChildren();
+      if(progress.issues?.length)launchElement('p',progress.issues.length+' 份回执不可读取，可在工程验收记录核对。');
       if(progress.status==='available')launchElement('button','创建练习仓库').onclick=()=>loadLaunch(true,true);
       if(progress.directory){
         const {labs,next,regression}=progress.journey;

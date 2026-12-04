@@ -3,6 +3,9 @@ const statusLabels={passed:'通过',failed:'未通过',interrupted:'运行未完
 const differenceLabels={improved:'由未通过转为通过',regressed:'由通过转为未通过',added:'本次新增检查',
  'not-checked':'本次未检查',unchanged:'结果相同'};
 const dateLabel=value=>new Date(value).toLocaleString('zh-CN');
+const receiptIssueLabels={'invalid-json':'JSON 格式损坏','invalid-receipt':'回执字段不一致','not-regular':'回执位置不是普通文件',
+ 'too-large':'回执超出读取上限',unreadable:'回执暂不可读'};
+export const practiceReceiptIssueText=code=>receiptIssueLabels[code]??'回执暂不可读';
 const runtimeLabels={
  'submission-syntax':'提交的代码存在语法错误。',
  'service-start-timeout':'本机服务未在时限内发出启动回执，可以重试。',
@@ -33,6 +36,7 @@ export function practiceRunMarkup(){
     <button type="submit">查询验收记录</button>
    </form>
    <p role="status" data-run-status>正在读取验收记录…</p>
+   <div data-run-integrity></div>
    <ul class="learning-list" data-run-list></ul>
    <div class="actions">
     <button data-run-more hidden>加载更多记录</button>
@@ -47,6 +51,7 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
  const form=section.querySelector('form');
  const status=section.querySelector('[data-run-status]');
  const list=section.querySelector('[data-run-list]');
+ const integrity=section.querySelector('[data-run-integrity]');
  const more=section.querySelector('[data-run-more]');
  const compare=section.querySelector('[data-run-compare]');
  const exportButton=section.querySelector('[data-run-export]');
@@ -170,6 +175,14 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
    cursor=result.nextCursor;
    more.hidden=!cursor;
    status.textContent='共 '+result.total+' 条记录。'+(result.unavailable.length?' 部分练习记录暂时无法读取。':'');
+   const issues=result.issues??[];
+   integrity.innerHTML=issues.length?`<details><summary>${issues.length} 份回执不可读取</summary>
+    <ul>${issues.map(item=>`<li>${esc(catalog.find(track=>track.id===item.track)?.title??item.track)} ·
+     <code>${esc(item.id)}</code> · ${esc(practiceReceiptIssueText(item.status))}</li>`).join('')}</ul>
+    <button data-run-integrity-export>下载档案完整性摘要</button></details>`:'';
+   const integrityExport=integrity.querySelector('[data-run-integrity-export]');
+   if(integrityExport)integrityExport.onclick=()=>download({format:'devlabs-engineering-receipt-integrity-1',issues,
+    unavailable:result.unavailable},'devlabs-engineering-receipt-integrity.json');
    renderList();
   }catch(error){if(section.isConnected&&version===searchVersion)status.textContent=error.message;}
   finally{if(version===searchVersion)more.disabled=false;}

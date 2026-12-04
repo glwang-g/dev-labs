@@ -43,7 +43,8 @@ export function bindPracticeCapabilities(section,{request,escape:esc,download,op
    return true;
   });
   status.textContent='显示 '+selected.length+' 项能力。'+(report.unavailable.length?
-   ' 暂时无法读取 '+report.unavailable.map(id=>tracks.get(id)).join('、')+'。':'');
+   ' 暂时无法读取 '+report.unavailable.map(id=>tracks.get(id)).join('、')+'。':'')+
+   (report.incomplete?.length?' 部分能力证据来自不完整的验收档案。':'');
   list.innerHTML=selected.map(({title,phases,unreadableTracks,retention})=>`<details class="capability-evidence">
    <summary>${esc(title)}</summary>
    ${unreadableTracks.length?`<p>部分证据暂不可读取。</p>`:''}

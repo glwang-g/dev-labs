@@ -10,6 +10,7 @@ import {bindPracticeRunJournal,practiceEnvironmentChangeText,practiceEnvironment
   practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
 import {bindPracticeCapabilities,practiceCapabilitiesMarkup} from './practice-capabilities.js';
 import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
+import {bindPracticeReviewBatches,practiceReviewBatchMarkup} from './practice-review-batches.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
@@ -478,6 +479,7 @@ function todo() {
       </form>
       <p data-practice-delivery-status role="status">正在读取交付…</p>
       <ul class="learning-list" data-practice-delivery-list></ul>
+      ${practiceReviewBatchMarkup()}
       <div data-practice-delivery-detail></div>
     </section>
     ${practiceRunMarkup()}
@@ -574,7 +576,7 @@ function bindPracticeDeliveries(section) {
   const reviewLabels={passed:'通过',failed:'未通过',unavailable:'未取得完整结果'};
   let searchVersion=0,detailVersion=0;
   const get=(values)=>request(endpoint+'?'+new URLSearchParams(values));
-  async function show(id,track){
+  async function show(id,track,reviewId){
     const version=++detailVersion;
     detail.textContent='正在读取交付详情…';
     try{
@@ -589,7 +591,7 @@ function bindPracticeDeliveries(section) {
         ${others.length?`<label class="field-label">对照同一练习的交付<select class="text-field" data-practice-compare>
           <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
           <div data-practice-comparison></div>`:''}
-        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}${review.diagnostic?' · '+esc(practiceRuntimeText(review.diagnostic)):''}
+        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li data-practice-review-id="${esc(review.id)}">${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}${review.diagnostic?' · '+esc(practiceRuntimeText(review.diagnostic)):''}
           ${review.environmentChanges?`<p>${esc(review.environmentChanges.map(practiceEnvironmentChangeText).join(' · '))}</p>`:''}</li>`).join('')}</ul>`:''}
         <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button><button data-practice-package>下载便携交付包</button>':''}
           <button data-practice-delivery-export>下载交付详情 JSON</button></div><p data-practice-review-status role="status"></p>`;
@@ -633,8 +635,13 @@ function bindPracticeDeliveries(section) {
         }catch(error){if(feedback.isConnected)feedback.textContent=error.message;}
         finally{reverify.disabled=false;}
       };
+      if(reviewId){
+        const row=[...detail.querySelectorAll('[data-practice-review-id]')].find(item=>item.dataset.practiceReviewId===reviewId);
+        row?.scrollIntoView();
+      }
     }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}
   }
+  const reviews=bindPracticeReviewBatches(section,{request,escape:esc,download:downloadPracticeJson,showDelivery:show});
   async function search(){
     const version=++searchVersion;
     status.textContent='正在读取交付…';
@@ -645,11 +652,14 @@ function bindPracticeDeliveries(section) {
         (unavailable.length?' 部分练习记录暂时无法读取。':'')+
         (incomplete.length?' 部分交付或验收回执不可读取。':'');
       list.innerHTML=items.map((item,index)=>`<li><div><strong>${esc(item.title)}</strong>
-        <p><code>${esc(item.commit.slice(0,12))}</code> · ${esc(integrityLabels[item.status])}</p></div>
+        <p><code>${esc(item.commit.slice(0,12))}</code> · ${esc(integrityLabels[item.status])}</p>
+        ${item.status==='bound'?'<label><input type="checkbox" data-practice-batch-select> 选入复验批次</label>':''}</div>
         <button data-practice-delivery-index="${index}">查看交付</button></li>`).join('');
       list.querySelectorAll('button').forEach((button,index)=>{
         const {id,track}=items[index];
         button.onclick=()=>show(id,track);
+        const input=button.closest('li').querySelector('[data-practice-batch-select]');
+        if(input)reviews.bindSelection(input,id);
       });
     }catch(error){if(section.isConnected&&version===searchVersion)status.textContent=error.message;}
   }

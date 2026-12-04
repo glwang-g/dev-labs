@@ -61,6 +61,8 @@ S2 后续练习也提供「订单 API 兼容迁移」。在学习待办创建独
 
 学习待办中的「订单工程交付」可按练习名或提交号查询订单练习的历史交付。打开某条记录，可核对它绑定的验收回执和 Git 内容，查看相对基线的差异，或比较同一练习的两次交付。「复验此提交」用当前独立验收规则，在临时目录运行该提交的代码。复验记录单独保存，交付详情可下载为 JSON。
 
+可在交付列表选中最多八条记录创建复验批次。创建时先核对 Git 对象及回执，之后可逐条复验、重新打开已保存的批次或下载进度。用 `node tools/practice.mjs batch list 学员目录` 查找批次，`batch show 学员目录 批次标识` 查看进度，`batch run 学员目录 批次标识` 续跑剩余交付。加 `--next` 只复验下一条。每条交付使用独立且固定的复验标识，已有回执可在继续运行时直接复用。
+
 交付详情也可下载便携交付包。用 `node tools/practice-delivery.mjs verify 包.json` 核对清单、Git 对象及受检文件摘要，可加 `--report 新报告.json` 保存预检结果。用 `restore 包.json 新目录` 恢复基线、历史提交及对应验收回执，使用相应练习的 `lab` 命令打开已恢复的最终 Lab。对信任的本机练习代码，用 `review 恢复目录 交付标识` 运行当前独立验收并保存复验结果。预检和恢复阶段只读取并核对 Git 内容。
 
 通过 S2 阶段考核后可创建「订单状态流转与审计」练习。用 `node tools/order-lifecycle.mjs lab 仓库根目录 transition` 打开第一个工作树，再练习 `version` 和 `audit`。启动 `ORDERS_PORT=0 node start.mjs` 后，读取 `GET /orders/order-1`，向 `POST /orders/order-1/transition` 发送带 `action` 和 `expectedVersion` 的命令，或用 `GET /orders/order-1/history` 重放审计历史。并行提交同一版本时只允许一次合法变更，事件和新状态保存到同一份本机账本。

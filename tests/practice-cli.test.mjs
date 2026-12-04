@@ -55,16 +55,28 @@ test('unified terminal workflow reads progress and completes a real delivery and
  const lab=batch('lab',root,'overlap').directory;
  await fs.copyFile(new URL('../lib/order-batch-contract.mjs',import.meta.url),path.join(lab,'batch.mjs'));
  const saved=batch('save',lab);
- assert.equal(batch('assess',lab).passed,true);
+ const assessment=batch('assess',lab);
+ assert.equal(assessment.passed,true);
+ assert.equal(assessment.environment.node,process.versions.node);
+ assert.equal(assessment.environment.ruleset,cli('env','order-batch').ruleset);
  assert.equal(batch('deliver',lab).commit,saved.commit);
  assert.equal(batch('status',root).status,'completed');
  assert.deepEqual(batch('evidence',root),JSON.parse(run('order-batch','evidence',root)));
  assert.equal(batch('evidence',root).issues[0].status,'invalid-json');
+ const receipt=path.join(path.dirname(corrupt),assessment.id+'.json');
+ const previous={...assessment,environment:{...assessment.environment,node:'25.1.0'}};
+ await fs.writeFile(receipt,JSON.stringify(previous));
  const bundle=path.join(directory,'delivery.json');
  await fs.writeFile(bundle,JSON.stringify(batch('pack',root,saved.commit)));
  assert.equal(cli('package','verify',bundle).integrity,'verified');
  const restored=path.join(directory,'restored');
  assert.equal(cli('package','restore',bundle,restored).restored,true);
- assert.equal(batch('review',restored,saved.commit).status,'passed');
+ const review=batch('review',restored,saved.commit);
+ assert.equal(review.status,'passed');
+ assert.deepEqual(review.environmentChanges.find(item=>item.field==='node'),{
+  field:'node',status:'changed',before:'25.1.0',after:process.versions.node
+ });
+ assert.equal(batch('evidence',restored).records.find(item=>item.id===assessment.id).environment.node,'25.1.0');
+ assert.deepEqual(JSON.parse(await fs.readFile(receipt,'utf8')),previous);
  assert.equal(await fs.readFile(corrupt,'utf8'),'{damaged record');
 });

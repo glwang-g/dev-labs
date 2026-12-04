@@ -6,6 +6,17 @@ const dateLabel=value=>new Date(value).toLocaleString('zh-CN');
 const receiptIssueLabels={'invalid-json':'JSON 格式损坏','invalid-receipt':'回执字段不一致','not-regular':'回执位置不是普通文件',
  'too-large':'回执超出读取上限',unreadable:'回执暂不可读'};
 export const practiceReceiptIssueText=code=>receiptIssueLabels[code]??'回执暂不可读';
+const environmentFields={node:'Node.js',git:'Git',ruleset:'验收规则'};
+const environmentStatuses={same:'相同',changed:'已变化',unrecorded:'缺少版本记录'};
+const environmentValue=(field,value)=>value?(field==='ruleset'?value.slice(0,12):value):'未记录';
+export function practiceEnvironmentText(environment){
+ if(!environment)return '这次验收未记录运行环境。';
+ return Object.entries(environmentFields).map(([field,label])=>label+' '+environmentValue(field,environment[field])).join(' · ');
+}
+export function practiceEnvironmentChangeText({field,before,after,status}){
+ return environmentFields[field]+' · '+environmentStatuses[status]+'（'+
+  environmentValue(field,before)+' → '+environmentValue(field,after)+'）';
+}
 const runtimeLabels={
  'submission-syntax':'提交的代码存在语法错误。',
  'service-start-timeout':'本机服务未在时限内发出启动回执，可以重试。',
@@ -112,6 +123,7 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
    const commit=entry.commit?`<p>${entry.committed?'已保存提交':'验证时的基准提交 · 草稿另行记录'} <code>${esc(entry.commit)}</code></p>`:'';
    detail.innerHTML=`<h3>${esc(entry.labTitle??entry.title)} · ${esc(modeLabels[entry.mode])}</h3>
     <p>${esc(statusLabels[entry.status])} · ${esc(dateLabel(entry.at))}</p>${commit}
+    <p>${esc(practiceEnvironmentText(entry.environment))}</p>
     ${entry.diagnostic?`<p>${esc(practiceRuntimeText(entry.diagnostic))}</p>`:''}
     ${entry.checks.length?`<ul>${entry.checks.map(check=>`<li><code>${esc(check.rule)}</code> · ${esc(statusLabels[check.status])}</li>`).join('')}</ul>`:'<p>这条记录没有检查明细。</p>'}
     ${remedies.length?`<h4>匹配补练</h4><ul>${remedies.map(item=>`<li>${esc(item.task)}${item.success?' '+esc(item.success):''}</li>`).join('')}</ul>`:''}
@@ -128,9 +140,10 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
   try{
    const result=await get(ids);
    if(!section.isConnected||version!==detailVersion)return;
-   const {before,after,changes}=result;
+   const {before,after,changes,environmentChanges}=result;
    detail.innerHTML=`<h3>规则结果对照</h3><p>${esc(dateLabel(before.at))} 至 ${esc(dateLabel(after.at))}</p>
     ${changes.length?`<ul>${changes.map(change=>`<li><code>${esc(change.rule)}</code> · ${esc(differenceLabels[change.change])}</li>`).join('')}</ul>`:'<p>所选记录没有可对照的检查明细。</p>'}
+    <h4>运行环境</h4><ul>${environmentChanges.map(change=>`<li>${esc(practiceEnvironmentChangeText(change))}</li>`).join('')}</ul>
     <button data-run-compare-export>下载对照 JSON</button>`;
    detail.querySelector('[data-run-compare-export]').onclick=()=>download(result,'devlabs-engineering-run-comparison.json');
   }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}

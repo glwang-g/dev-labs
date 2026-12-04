@@ -6,7 +6,8 @@ import {bindInventoryPort} from './inventory-port.js';
 import {bindProjectEvidence} from './project-evidence.js';
 import {bindRouteJournal} from './route-journal.js';
 import {downloadProjectProgress,projectDueText,readProjectProgress,watchProjectDates} from './project-progress.js';
-import {bindPracticeRunJournal,practiceReceiptIssueText,practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
+import {bindPracticeRunJournal,practiceEnvironmentChangeText,practiceEnvironmentText,practiceReceiptIssueText,
+  practiceRunMarkup,practiceRuntimeText} from './practice-run-journal.js';
 import {bindPracticeCapabilities,practiceCapabilitiesMarkup} from './practice-capabilities.js';
 import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
 import {apiFetch, session as accountSession} from './account-api.js';
@@ -583,11 +584,13 @@ function bindPracticeDeliveries(section) {
       const others=related.items.filter(item=>item.id!==id);
       detail.innerHTML=`<h3>${esc(delivery.title)}</h3><p><code>${esc(delivery.commit)}</code></p>
         <p>${esc(integrityLabels[integrity.status])}${integrity.receiptIssue?' · '+esc(practiceReceiptIssueText(integrity.receiptIssue)):''}</p>
+        ${delivery.assessment?`<p>${esc(practiceEnvironmentText(delivery.assessment.environment))}</p>`:''}
         ${integrity.diff?`<details><summary>查看相对基线的差异</summary><pre class="terminal">${esc(integrity.diff)}</pre></details>`:''}
         ${others.length?`<label class="field-label">对照同一练习的交付<select class="text-field" data-practice-compare>
           <option value="">选择交付</option>${others.map(item=>`<option value="${esc(item.id)}">${esc(item.commit.slice(0,12))}</option>`).join('')}</select></label>
           <div data-practice-comparison></div>`:''}
-        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}${review.diagnostic?' · '+esc(practiceRuntimeText(review.diagnostic)):''}</li>`).join('')}</ul>`:''}
+        ${reviews?.length?`<ul>${reviews.slice().reverse().map(review=>`<li>${esc(new Date(review.at).toLocaleString('zh-CN'))} · ${esc(reviewLabels[review.status])} · ${review.checks.filter(check=>check.passed).length}/${review.checks.length}${review.diagnostic?' · '+esc(practiceRuntimeText(review.diagnostic)):''}
+          ${review.environmentChanges?`<p>${esc(review.environmentChanges.map(practiceEnvironmentChangeText).join(' · '))}</p>`:''}</li>`).join('')}</ul>`:''}
         <div class="actions">${integrity.status==='verified'?'<button data-practice-reverify>复验此提交</button><button data-practice-package>下载便携交付包</button>':''}
           <button data-practice-delivery-export>下载交付详情 JSON</button></div><p data-practice-review-status role="status"></p>`;
       const compare=detail.querySelector('[data-practice-compare]');

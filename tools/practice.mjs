@@ -2,8 +2,9 @@ import {spawn} from 'node:child_process';
 import {constants} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {describePracticeCli,inspectPracticeCli,inspectPracticeCliOverview,listPracticeCli,resolvePracticeCliInvocation} from '../lib/practice-cli.mjs';
+import {inspectPracticeTrackEnvironment} from '../lib/practice-ruleset.mjs';
 
-const usage='用法：node tools/practice.mjs list [--json] | help 练习 [--json] | overview 学员目录 | 练习 命令 [参数] | package verify|restore 包文件 [参数]';
+const usage='用法：node tools/practice.mjs list [--json] | help 练习 [--json] | overview 学员目录 | env 练习 | 练习 命令 [参数] | package verify|restore 包文件 [参数]';
 const [track,action,...parameters]=process.argv.slice(2);
 const json=value=>process.stdout.write(JSON.stringify(value,null,2)+'\n');
 
@@ -33,6 +34,8 @@ try{
   }
  }else if(track==='overview'&&action&&!parameters.length){
   json(await inspectPracticeCliOverview(action));
+ }else if(track==='env'&&action&&!parameters.length){
+  json(await inspectPracticeTrackEnvironment(action));
  }else if(track==='package'&&['verify','restore'].includes(action)){
   process.exitCode=await run('practice-delivery.mjs',[action,...parameters]);
  }else{

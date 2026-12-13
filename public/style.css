@@ -202,3 +202,14 @@
 #todo-order-launch code,#todo-order-api code,#todo-order-file code,#todo-order-trace code,#todo-order-write code,#todo-order-lifecycle code,#todo-order-batch code,#todo-order-reconciliation code,#todo-order-outbox code,#todo-practice-deliveries code,#todo-practice-runs code{overflow-wrap:anywhere}
 .capability-evidence{margin-block:0.65rem;overflow-wrap:anywhere}
 .capability-evidence summary{cursor:pointer;font-weight:600}
+
+.pi-labs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.5rem;margin:1rem 0}
+.pi-labs button {text-align:left;white-space:normal}
+.pi-labs small {display:block;font-weight:normal;margin-top:.3rem}
+.pi-labs [aria-current="step"] {outline:2px solid currentColor}
+.pi-lesson label {display:block;margin:1rem 0 .4rem;font-weight:600}
+.pi-lesson textarea {display:block;box-sizing:border-box;width:100%;min-width:0;padding:.65rem}
+#pi-code,.pi-log {font-family:ui-monospace,monospace;font-size:.92rem;line-height:1.5}
+#pi-code {white-space:pre;overflow:auto;tab-size:4}
+.pi-log {white-space:pre-wrap;overflow-wrap:anywhere;max-height:26rem;overflow:auto;padding:.8rem;background:#f5f6f8;color:#24262c}
+.pi-path {overflow-wrap:anywhere}

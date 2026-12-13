@@ -9,6 +9,7 @@ export const workspaces = {
     {id:'club', label:'◈ 社团报名项目', title:'社团活动报名与候补'},
     {id:'todo', label:'◇ 学习待办', title:'学习待办'},
     {id:'project-evidence', title:'工程时间线', hidden:true},
+    {id:'rust-pi', label:'◇ Rust × Pi 学习路线', title:'Rust × Pi · 编程 Agent'},
     {id:'inventory', label:'◈ 库存迁移任务', title:'库存预留与撤销'},
     {id:'route', label:'◇ S0–S2 学习路线', title:'JavaScript · S0–S2 完整路线'},
     {id:'evidence', label:'▤ 学习日志', title:'学习日志'},

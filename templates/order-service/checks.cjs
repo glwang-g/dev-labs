@@ -1,8 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createStore } = require('./store.cjs');
-const { createApp } = require('./app.cjs');
 const mode = process.argv[2] || 'all';
 const BASE=Number(process.env.DEVLABS_CASE_SEED||1700);
 const results = [];
@@ -12,6 +10,8 @@ async function check(name, run) {
   catch (e) { results.push({ name, passed: false, detail: e.message.slice(0, 1200) }); }
 }
 async function main() {
+  const createStore = mode === 'api' ? null : require('./store.cjs').createStore;
+  const createApp = mode === 'store' ? null : require('./app.cjs').createApp;
   const dir = fs.mkdtempSync(path.join(__dirname, 'data', 'verify-'));
   try {
     const file = path.join(dir, 'orders.json');

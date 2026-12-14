@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在 DevLabs 从一段订单代码开始，练习预测、调试、测试和工程交付。">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>DevLabs · 开发者成长实验室</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172f30; background: #f6f7f2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .wrap { width: min(1056px, calc(100% - 48px)); margin-inline: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; border-bottom: 1px solid #d5dfd8; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; font-weight: 750; }
+    .mark { padding: 4px 8px; border-radius: 6px; background: #183e3c; color: #fff; font-family: ui-monospace, monospace; }
+    a { color: #1b594b; text-underline-offset: .25em; }
+    a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid #397f68; outline-offset: 3px; }
+    h1 { margin: 0; font-size: clamp(2.5rem, 5vw, 4.65rem); line-height: 1.12; letter-spacing: -.055em; }
+    p { line-height: 1.7; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center; gap: clamp(32px, 6vw, 78px); padding: clamp(42px, 7vw, 92px) 0 54px; }
+    .lead { max-width: 24em; margin: 22px 0; color: #405955; font-size: 1.075rem; }
+    .sample { padding: clamp(18px, 3vw, 28px); border: 1px solid #d5dfd8; border-radius: 16px; background: #fff; }
+    .sample:focus, .sample:target, .sample.is-highlighted { outline: 3px solid #397f68; outline-offset: 4px; }
+    .sample:target, .sample.is-highlighted { animation: sample-highlight .65s ease-out; }
+    @keyframes sample-highlight { from { box-shadow: 0 0 0 10px #dceee4; } to { box-shadow: 0 0 0 0 transparent; } }
+    @media (prefers-reduced-motion: reduce) { .sample:target, .sample.is-highlighted { animation: none; } }
+    .sample h2 { margin: 0; font-size: 1.25rem; }
+    .sample p { margin: 10px 0; }
+    pre { margin: 14px 0; padding: 14px; background: #193333; color: #e4f6e8; border-radius: 8px; overflow-x: auto; font-size: .9rem; line-height: 1.6; }
+    .concept { margin: 0 0 14px; border: 1px solid #d5dfd8; border-radius: 8px; background: #f6f7f2; }
+    .concept summary { padding: 10px 12px; color: #1b594b; font-weight: 650; cursor: pointer; }
+    .concept-content { padding: 0 12px 12px; }
+    .concept-content p:first-child { margin-top: 0; }
+    fieldset { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
+    legend { margin-bottom: 6px; font-weight: 650; }
+    .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+    .choices label { display: flex; align-items: center; gap: 6px; padding: 7px 12px 7px 8px; border: 1px solid #d5dfd8; border-radius: 8px; cursor: pointer; }
+    .button { display: inline-block; border: 1px solid #25594c; border-radius: 8px; padding: 9px 14px; color: #fff; background: #25594c; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
+    .arrow-down { display: none; }
+    .answer { margin-top: 16px; padding: 0 14px 14px; border: 1px solid #d5dfd8; border-inline-start-width: 4px; border-radius: 8px; }
+    .answer[data-outcome="correct"] { background: #eaf6ed; border-color: #3b8051; color: #1b5230; }
+    .answer[data-outcome="incorrect"] { background: #fff0ec; border-color: #ac503e; color: #812c20; }
+    .answer-title { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 1.05rem; }
+    .answer-icon { display: inline-grid; flex: none; place-items: center; width: 1.5rem; height: 1.5rem; border: 1.5px solid currentColor; border-radius: 50%; line-height: 1; }
+    .answer-description { display: block; color: #293d39; }
+    .routes { border-top: 1px solid #d5dfd8; padding: 24px 0 36px; }
+    .route-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .routes h2 { margin: 0 0 14px; }
+    .routes h3 { margin: 0; font-size: 1rem; }
+    .routes p { margin: 6px 0 0; color: #405955; }
+    .routes ol { padding-inline-start: 1.4em; line-height: 1.7; }
+    .routes li + li { margin-top: 5px; }
+    footer { border-top: 1px solid #d5dfd8; padding: 16px 0 24px; color: #405955; font-size: .85rem; }
+    @media (max-width: 720px) {
+      .wrap { width: calc(100% - 32px); }
+      .hero, .route-grid { grid-template-columns: minmax(0, 1fr); }
+      .hero { padding-bottom: 32px; }
+      .arrow-right { display: none; }
+      .arrow-down { display: inline; }
+    }
+  </style>
+  <script defer src="/preview.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <span class="brand"><span class="mark" aria-hidden="true">d/</span> DevLabs</span>
+    <a href="/workbench">试教工作台</a>
+  </header>
+  <main class="wrap">
+    <div class="hero">
+      <div>
+        <h1>从读懂一段代码，<br>到交付一个项目</h1>
+        <p class="lead">先预测结果，再检验判断。沿着订单服务练习调试、测试、HTTP 和 Git 交付。</p>
+        <a id="start-sample" class="button" href="#sample">看题并作答 <span class="arrow-right" aria-hidden="true">→</span><span class="arrow-down" aria-hidden="true">↓</span></a>
+      </div>
+      <section id="sample" class="sample" tabindex="-1" aria-labelledby="sample-title">
+        <div id="first-exercise">
+          <h2 id="sample-title">未付款的订单算营业额吗？</h2>
+          <p>下面有两笔订单。预测这段代码会输出什么。</p>
+          <pre><code>const orders = [
+  { amount: 30, paid: true },
+  { amount: 20, paid: false },
+];
+let total = 0;
+for (const order of orders) {
+  if (order.paid) total += order.amount;
+}
+console.log(total);</code></pre>
+          <details class="concept"><summary>给我一点提示</summary><p class="concept-content">只看哪一笔订单会执行 <code>total += order.amount</code>。</p></details>
+          <form data-feedback="payment">
+            <fieldset>
+              <legend>你的预测</legend>
+              <div class="choices">
+                <label><input type="radio" id="payment-choice" name="answer" value="0" required> 0</label>
+                <label><input type="radio" name="answer" value="30"> 30</label>
+                <label><input type="radio" name="answer" value="50"> 50</label>
+              </div>
+            </fieldset>
+            <button class="button" type="submit">核对结果</button>
+            <div class="answer" hidden>
+              <p role="status"></p>
+              <details class="concept" hidden>
+                <summary>本题知识点：条件和累加</summary>
+                <div class="concept-content">
+                  <p><code>for</code> 逐笔读取订单。<code>if (order.paid)</code> 只在付款状态为 <code>true</code> 时执行后面的加法。<code>total += 金额</code> 会把这笔金额加到已有总数上。</p>
+                  <p>例如，总数从 0 开始。先遇到 8 元已付款订单，总数变成 8。再遇到 5 元未付款订单，总数仍是 8。回到上面的代码，逐笔记下 <code>total</code> 的变化。</p>
+                  <a href="#payment-choice">回到作答 ↑</a>
+                </div>
+              </details>
+              <button type="button" class="button" id="next-exercise">继续：找出漏算的订单 →</button>
+            </div>
+          </form>
+          <noscript><details><summary>看示例结果</summary><p>输出 30。第二笔订单的 paid 为 false，循环跳过了它。</p></details><p><a href="#js-route">查看 JavaScript 学习路线</a></p></noscript>
+        </div>
+        <div id="second-exercise" hidden>
+          <h2 id="threshold-title" tabindex="-1">满 30 元也要计入</h2>
+          <p>新规则只统计金额满 30 元的已付款订单。下面的条件会漏掉正好 30 元的订单。该怎么改？</p>
+          <pre><code>if (order.paid &amp;&amp; order.amount &gt; 30) {
+  total += order.amount;
+}</code></pre>
+          <details class="concept"><summary>给我一点提示</summary><p class="concept-content">试着把刚好 30 元和比它多 1 元分别代入。两笔都应该被统计。</p></details>
+          <form data-feedback="threshold">
+            <fieldset>
+              <legend>选一个修复</legend>
+              <div class="choices">
+                <label><input type="radio" id="threshold-choice" name="answer" value="gte" required> <code>amount &gt;= 30</code></label>
+                <label><input type="radio" name="answer" value="lt"> <code>amount &lt; 30</code></label>
+                <label><input type="radio" name="answer" value="eq"> <code>amount === 30</code></label>
+              </div>
+            </fieldset>
+            <button class="button" type="submit">核对修复</button>
+            <div class="answer" hidden>
+              <p role="status"></p>
+              <details class="concept" hidden>
+                <summary>本题知识点：比较与边界</summary>
+                <div class="concept-content">
+                  <p><code>&amp;&amp;</code> 两边的条件必须同时成立。<code>&gt;</code> 表示严格大于，<code>&gt;=</code> 也包含相等。</p>
+                  <p>例如，包裹满 10 千克才走重件通道。9 千克未达到门槛，10 和 11 千克都达到。回到题目，用低于、刚好等于和高于门槛的三笔订单检查你的选择。</p>
+                  <a href="#threshold-choice">回到作答 ↑</a>
+                </div>
+              </details>
+              <button type="button" class="button" id="open-club-preview" aria-controls="club-preview" aria-expanded="false">接下来：预览社团报名项目 ↓</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </div>
+    <section id="club-preview" class="sample" hidden aria-labelledby="club-preview-title">
+      <h2 id="club-preview-title" tabindex="-1">真实项目预览：最后一个报名名额</h2>
+      <p>活动有 2 个名额，阿青已报名，候补名单为空。小林此时报名，按规则应该进哪张名单？</p>
+      <form data-feedback="club">
+        <fieldset>
+          <legend>预测预期结果</legend>
+          <div class="choices">
+            <label><input type="radio" name="answer" value="confirmed" required> 正式名单</label>
+            <label><input type="radio" id="club-choice" name="answer" value="waiting"> 候补名单</label>
+          </div>
+        </fieldset>
+        <button class="button" type="submit">对照规则和工具结果</button>
+        <div class="answer" hidden>
+          <p role="status"></p>
+          <div class="route-grid">
+            <div><h3>按规则应出现</h3><p>正式：阿青、小林<br>候补：空</p></div>
+            <div><h3>原始工具实际输出</h3><p>正式：阿青<br>候补：小林</p></div>
+          </div>
+          <p>正式练习从这个差异开始。你会修改报名规则，写一个能复现问题的测试，再用 Git 交付。</p>
+          <details class="concept" hidden>
+            <summary>本题知识点：区分规则和工具输出</summary>
+            <div class="concept-content">
+              <p>先按活动规则算出预期，再观察工具实际把人放到哪张名单。两张名单不一致，就有了能复现的故障。</p>
+              <a href="#club-choice">回到作答 ↑</a>
+            </div>
+          </details>
+          <a class="button" href="#js-route">查看 JavaScript 学习路线 ↓</a>
+        </div>
+      </form>
+    </section>
+    <section class="routes" aria-labelledby="routes-title">
+      <h2 id="routes-title">学习路线</h2>
+      <div class="route-grid">
+        <div id="js-route">
+          <h3>JavaScript 订单服务</h3>
+          <ol>
+            <li>程序认知：预测变量、条件和循环的结果。</li>
+            <li>语言应用：写统计函数，构造反例，修复并验证。</li>
+            <li>工程基础：为订单服务补上文件存储和 HTTP 接口，完成 Git 交付。</li>
+          </ol>
+          <p><a href="https://github.com/glwang-g/dev-labs#%E5%90%AF%E5%8A%A8">在本机开始</a> · <a href="/workbench">进入试教工作台</a>（需要访问密码）</p>
+        </div>
+        <div><h3>Rust × Pi 编程 Agent</h3><p>面向已有开发经验的学员，练习流式输出、工具循环和事件回放。</p></div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">公开体验免登录。本站用匿名浏览器标识统计独立访问。</footer>
+</body>
+</html>

@@ -216,6 +216,11 @@ test('club project carries a visible fix and a student regression into a real Gi
     assert.equal(delivered.step, 3, delivered.deliveryReview?.detail);
     assert.match(delivered.commit, /^[a-f0-9]+$/);
     assert.equal(delivered.deliveryReview.passed,true);
+    assert.deepEqual(delivered.deliveryDemo, {
+      name:'最后一个名额',
+      before:{capacity:2,confirmed:['阿青'],waiting:['小林']},
+      after:{capacity:2,confirmed:['阿青','小林'],waiting:[]}
+    });
     const work=await fetch(base+'/api/portfolio').then(res=>res.json());
     assert.deepEqual(work.items.map(item=>item.id),['club']);
     assert.equal(work.items[0].commit,delivered.commit);
@@ -232,6 +237,7 @@ test('club project carries a visible fix and a student regression into a real Gi
     const retry = await api('deliver', submitDelivery);
     assert.equal(retry.step, 3);
     assert.equal(retry.commit, delivered.commit);
+    assert.deepEqual(retry.deliveryDemo,delivered.deliveryDemo);
     assert.equal(retry.observations.length, delivered.observations.length);
     await api('deliver', { ...submitDelivery, summary: '不同的提交内容' }, 400);
     assert.equal((await git(cwd, 'rev-list', '--count', 'HEAD')).trim(), '2');

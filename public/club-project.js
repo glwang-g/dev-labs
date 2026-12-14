@@ -78,7 +78,7 @@ function editingRetest(challenge) {
 }
 
 function challengeMarkup(challenge) {
-  const title = '<h3>独立挑战：候补者主动取消</h3>';
+  const title = '<h3 id="club-challenge">独立挑战：候补者主动取消</h3>';
   if (!challenge) return `${title}<p>先写反例，再修改规则并运行新旧回归。</p><button data-club-action="challenge-start">开始独立挑战</button>`;
   if (challenge.passedAt) return `${title}<p class="passed">学员反例、新规则和原项目回归均通过。</p>
     <details><summary>回看挑战代码</summary><pre class="terminal">${esc(challenge.draft.code)}</pre></details>
@@ -128,6 +128,30 @@ function hintMarkup(step, level) {
     ${level < available.length ? `<button data-club-action="hint">${level ? '再看一个提示' : '卡住了？看一个提示'}</button>` : ''}</div>`;
 }
 
+function deliveryMarkup(project) {
+  const demo=project.deliveryDemo;
+  const after=demo?.after??project.result?.checks?.find(check=>check.name==='最后一个名额'&&check.passed)?.actual;
+  const checks=project.result?.checks?.filter(check=>check.passed)||[];
+  return `<section class="club-delivery" aria-labelledby="club-delivery-title">
+    <h2 id="club-delivery-title">项目改动已交付</h2>
+    ${after?`<p>当活动还剩一个名额时，小林报名会进入正式名单。</p>
+      <div class="club-delivery-comparison">${demo?.before?`<div><h3>初始版本的实际输出</h3>${activityMarkup(demo.before)}</div>`:''}
+      <div><h3>交付版本的实际输出</h3>${activityMarkup(after)}</div></div>`:''}
+    ${project.deliveryDraft?.summary?`<p><strong>你的改动说明</strong> ${esc(project.deliveryDraft.summary)}</p>`:''}
+    ${checks.length?`<p class="passed">✓ ${checks.length} 项回归与交付检查通过</p>`:''}
+    <p>Git 提交 <code>${esc(project.commit)}</code></p>
+    <details><summary>复查这个版本</summary>
+      ${project.deliveryDraft?.reproduction?`<p class="club-reproduction">${esc(project.deliveryDraft.reproduction)}</p>`:''}
+      <p>在练习仓库运行 <code>node check.cjs</code>，查看报名、递补和自建反例的检查结果。</p>
+      <p>用 <code>git show --stat ${esc(project.commit)}</code> 查看这次提交涉及的文件。</p>
+      <p class="path">${esc(project.directory)}</p>
+      ${checks.length?`<ul>${checks.map(check=>`<li>${esc(check.name)}</li>`).join('')}</ul>`:''}
+    </details>
+    ${project.challenge?.passedAt?(session.trial?'':'<button data-workspace-route>继续 JavaScript 学习路线</button>'):
+      '<p><a href="#club-challenge">下一步：独立验证候补者取消的规则 ↓</a></p>'}
+  </section>`;
+}
+
 function markup(project) {
   const { step, tasks, code, form, result } = project;
   const firstPreview = step === 0 && !project.signupPreviewed && !result &&
@@ -136,7 +160,7 @@ function markup(project) {
     <ol class="club-steps" aria-label="项目进度">${tasks.map((title,i) =>
       `<li class="${i < step ? 'done' : i === step ? 'active' : ''}" ${i===step ? 'aria-current="step"' : ''}>${esc(title)}<small>${i < step ? '已完成' : i===step ? '进行中' : '待开始'}</small></li>`).join('')}</ol>
     <section class="panel"><div class="below-body club-body">
-    ${step === 3 ? `<h2>项目改动已交付</h2><p>Git 提交 <code>${esc(project.commit)}</code>。交付说明与回归用例已和代码一起保存。</p><details><summary>本机练习仓库</summary><p class="path">${esc(project.directory)}</p></details>${session.trial ? "" : '<button data-workspace-route>继续学习路线</button>'}
+    ${step === 3 ? `${deliveryMarkup(project)}
       ${project.challenge && (!project.challenge.passedAt || editingRetest(project.challenge) ||
         editingFollowup(project.challenge)) ? draftStatusMarkup : ''}
       ${challengeMarkup(project.challenge)}
@@ -189,7 +213,7 @@ const draftStatusMarkup = `<p id="club-save-status" class="muted" role="status">
     <div class="actions"><button type="button" id="club-restore-draft">冲突处用浏览器版本</button><button type="button" id="club-keep-saved">冲突处用本机版本</button></div>
   </div>`;
 
-export function bindClub({ post, deviceStore, onRoute, onRetest }) {
+export function bindClub({ post, deviceStore, onRoute, onRetest, onProject }) {
   const root = document.querySelector('#club-root');
   let project, disposed = false, busy = false, timer, cleanupEditor;
   let savedBody, pending, activeSave, conflict;
@@ -211,6 +235,7 @@ export function bindClub({ post, deviceStore, onRoute, onRetest }) {
   function paint() {
     cleanupEditor?.();
     root.innerHTML = markup(project);
+    onProject?.(project);
     onRetest?.(project.challenge?.retest);
     const editor = root.querySelector('#club-code');
     if (editor) {

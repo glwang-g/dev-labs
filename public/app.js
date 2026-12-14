@@ -14,6 +14,7 @@ import {bindPracticeRoute,practiceRouteMarkup} from './practice-route.js';
 import {bindPracticeReviewBatches,practiceReviewBatchMarkup} from './practice-review-batches.js';
 import {apiFetch, session as accountSession} from './account-api.js';
 import {bindClub} from './club-project.js';
+import {studentResume} from './student-resume.js';
 import {bindClubPilot, clubPilotMarkup} from './club-pilot.js';
 import {teachingMarkup,bindTeaching,studentFeedbackMarkup} from './teaching.js';
 import {workspaces, workspaceFor, workspacePage, teacherOverview} from './workspaces.js';
@@ -55,7 +56,7 @@ const extensionViews=['device','starter','followups','portfolio','custom-teacher
 const directViews=workspace==='teacher'?['club-pilot','teaching','guide','followups','custom-teacher',
   ...(!accountSession.trial?['project-evidence','evidence']:[])]:['device','guide',...(studentBookmark?studentBookmarks:[])];
 let focusPilot=false;
-let pendingClubTarget=null;
+let pendingClubTarget=null, pendingResumeExam=null;
 let data, current = readPreference('devlabs-current') || 's0-state', view = pendingLab ? 'route' : directViews.includes(requestedView) ? requestedView : workspaces[workspace].home, selectedFile = '', latest = null, terminal = '', aiAnswer = '', running = false;
 let queue = Promise.resolve(), saveTimer, toastTimer, helpOpen = false, advanceTimer, pendingAdvance = null;
 let stageDialog = null, stageTimer;
@@ -156,13 +157,41 @@ function inventoryRetestTodo(retest) {
     ${actions[retest.status]?`<button data-view="inventory-retest">${actions[retest.status]}</button>`:''}
     ${retest.pendingReviews?`<a href="/?view=inventory-retest&commit=${encodeURIComponent(retest.pendingReviewCommit)}#inventory-delivery-review">查看 ${retest.pendingReviews} 条待处理审阅</a>`:''}</aside>`;
 }
+const resumableViews=['club','route','rust-pi','inventory','inventory-repair','inventory-retest','inventory-port'];
+function focusClubTarget(id) {
+  const target=document.getElementById(id);
+  if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'start'});}
+}
+function bindStudentResume() {
+  const host=$('#student-resume');
+  if(!host)return ()=>{};
+  const update=()=>{
+    const item=studentResume(data.state,{trial:accountSession.trial,lastView:readPreference('devlabs-last-study-view')});
+    host.hidden=!item&&view!=='todo';
+    const fallback=data.state.clubProject?.step===3?{view:'route',action:'打开 JavaScript 学习路线'}:
+      {view:'club',action:'从社团报名项目开始'};
+    const chosen=item||fallback;
+    host.innerHTML=item?`<div><h2>继续上次 · ${esc(item.title)}</h2><p>${esc(item.detail)}</p></div><button class="primary" type="button">${esc(item.action)} →</button>`:
+      view==='todo'?`<div><h2>下一步</h2><p>可以从一个可运行的项目或练习开始。</p></div><button class="primary" type="button">${fallback.action} →</button>`:'';
+    host.querySelector('button')?.addEventListener('click',()=>{
+      if(chosen.anchor&&view==='club'){focusClubTarget(chosen.anchor);return;}
+      if(chosen.assessment){location.assign('/?view=inventory-port&assessment='+encodeURIComponent(chosen.assessment));return;}
+      pendingClubTarget=chosen.anchor||null;
+      pendingLab=chosen.labId||null;
+      pendingResumeExam=chosen.examId||null;
+      navigateWorkspace('student',chosen.view);
+    });
+  };
+  update();
+  return update;
+}
 function layout(content) {
   const config=workspaces[workspace];
   const pages=accountSession.learnerId?config.pages.filter(x=>['overview','teaching','club-pilot','guide','followups'].includes(x.id)||
     ['project-evidence','evidence'].includes(x.id)&&!accountSession.trial):
     accountSession.trial?config.pages.filter(x=>['club','guide'].includes(x.id)):config.pages.filter(x=>!x.hidden);
   const page=config.pages.find(p=>p.id===view);
-  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机学习 · JavaScript 与 Rust<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
+  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机学习 · JavaScript 与 Rust<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${workspace==="student"&&(view==="club"||view==="todo")?'<section id="student-resume" class="student-resume callout" aria-label="继续学习" hidden></section>':""}${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
 }
 function rememberWorkspaceDraft() {
   if (!['pilot','review'].includes(view)) return;
@@ -189,6 +218,7 @@ async function navigateWorkspace(nextWorkspace, nextView) {
       await refresh();
       workspaceViews[workspace]=view;
       workspace=nextWorkspace;view=nextView;
+      if(workspace==='student'&&resumableViews.includes(view))savePreference('devlabs-last-study-view',view);
       if (!accountSession.learnerId) {
         const bookmark=workspace==='student'&&studentBookmarks.includes(view);
         if (bookmark||studentBookmarks.includes(new URLSearchParams(location.search).get('view'))||workspace==='teacher'||view==='club') {
@@ -844,6 +874,7 @@ async function action(fn) {
   finally { running = false; render(); }
 }
 function bind() {
+  const updateResume=bindStudentResume();
   if(accountSession.enabled) document.querySelectorAll('a[href="/api/export"]').forEach(link=>{
     link.addEventListener('click',async event=>{
       event.preventDefault();
@@ -914,16 +945,16 @@ function bind() {
   if(view==='project-evidence'){viewController=bindProjectEvidence({teacher:workspace==='teacher'});return;}
   if(view==='evidence'){viewController=bindRouteJournal($('#route-journal-root'),{teacher:workspace==='teacher'});return;}
   if(view==='club'){viewController=bindClub({post,deviceStore,onRoute:()=>navigateWorkspace('student','route'),
+    onProject:project=>{data.state.clubProject=project;updateResume();},
     onRetest:retest=>{
       $('#retest-todo').innerHTML=retestTodo(retest);
       if (!pendingClubTarget) return;
-      const target=document.getElementById(pendingClubTarget);
+      focusClubTarget(pendingClubTarget);
       pendingClubTarget=null;
-      if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'start'});}
     }});return;}
   if(view==='club-pilot'){viewController=bindClubPilot({unscoped:focusPilot||teacherPage.get('scope')==='all',focusLearner:teacherPage.get('scope')==='all'?accountSession.learnerId:undefined,onReview:unitId=>{teacherUnit=unitId;navigateWorkspace('teacher','teaching');}});return;}
   if(view==='teaching'){viewController=bindTeaching({unitId:teacherUnit,onUnitChange:id=>{teacherUnit=id;savePreference('devlabs-teacher-unit',id);}});return;}
-  if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab});pendingTeacherAssignment=null;pendingLab=null;return;}
+  if(view==='route'){viewController=bindRoute({assignmentId:pendingTeacherAssignment,labId:pendingLab,resumeExamId:pendingResumeExam});pendingTeacherAssignment=null;pendingLab=null;pendingResumeExam=null;return;}
   if(view==='unit'){bindUnit();return;}
   if (view === 'pilot') {
     $('#pilot-save').onclick=()=>{const values=Object.fromEntries(new FormData($('#pilot-form')));action(async()=>{await post('/api/pilot',values);workspaceDrafts.delete('pilot');await refresh();toast('已保存真实观察记录');});};return;

@@ -198,6 +198,20 @@
 .evidence-comparison>div { background:#edf2e9; padding:.65rem; border-radius:7px; }
 .evidence-comparison dd { margin:.3rem 0 0; }
 @media (max-width:480px) { .evidence-comparison { grid-template-columns:minmax(0,1fr); } }
+.student-resume:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem 1rem; }
+.student-resume h2 { font-size:1.05rem; margin:0; }
+.student-resume p { margin:.3rem 0 0; }
+.run-next-action { margin-top:.85rem; padding:.75rem; border-inline-start:3px solid #3b8051; background:#edf5ef; border-radius:6px; }
+.run-next-action p { margin:.3rem 0 .65rem; }
+.club-delivery-comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; }
+.club-delivery-comparison:has(> :only-child) { grid-template-columns:minmax(0,1fr); }
+.club-delivery-comparison > div { background:#f6f7f2; border-radius:8px; padding:.75rem; }
+.club-delivery-comparison h3 { margin:.15rem 0 .6rem; font-size:1rem; }
+.club-reproduction { white-space:pre-wrap; overflow-wrap:anywhere; }
+@media (max-width:600px) {
+  .student-resume .primary { width:100%; }
+  .club-delivery-comparison { grid-template-columns:minmax(0,1fr); }
+}
 [data-portfolio-group][hidden], [data-portfolio-kind][hidden] { display:none; }
 #todo-order-launch code,#todo-order-api code,#todo-order-file code,#todo-order-trace code,#todo-order-write code,#todo-order-lifecycle code,#todo-order-batch code,#todo-order-reconciliation code,#todo-order-outbox code,#todo-practice-deliveries code,#todo-practice-runs code{overflow-wrap:anywhere}
 .capability-evidence{margin-block:0.65rem;overflow-wrap:anywhere}

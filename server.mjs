@@ -321,6 +321,10 @@ async function handle(req, res, url, principal) {
       if (req.method === 'GET' && url.pathname === '/api/export') {
         const clubPilotSessions = principal ? undefined : (await pilotSessions.list('local')).map(session =>
           ({...session, report:clubPilotSummary(state,session)}));
+        const project = await files();
+        const exam = state.route?.exam;
+        // Check after reading the files so a newly started exam also hides live work.
+        const projectWithheld = Boolean(exam && !exam.finished && exam.questions.some(question => question.kind === 'project'));
         res.setHeader('content-disposition', 'attachment; filename="devlabs-evidence.json"');
         return json(res, 200, { exportedAt: now(), scope: '本机单学员练习记录，非认证成绩', curriculum: '0.1.0',
           state:outwardState(), routeEvidence:teachingReport(state,null,publicRoute(state.route)), rustPiEvidence:rustPiEvidence(state),
@@ -330,7 +334,11 @@ async function handle(req, res, url, principal) {
           inventoryRetestAttempts:state.inventoryRetest?.attempts||[],
           inventoryRetestDelivery:inventoryDeliveryEvidence(state.inventoryRetest),
           inventoryPortEvidence:inventoryPortEvidence(state),
-          clubPilot:principal ? undefined : clubPilotSummary(state), clubPilotSessions, project:await files() });
+          clubPilot:principal ? undefined : clubPilotSummary(state), clubPilotSessions,
+          project: projectWithheld ? undefined : project,
+          projectExport: projectWithheld
+            ? { included: false, reason: '工程考核尚未结束，当前工程文件暂不导出。' }
+            : { included: true } });
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (busy) return json(res, 409, { error: '上一项操作仍在运行，请稍后重试。' });

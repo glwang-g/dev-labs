@@ -22,7 +22,16 @@ const passes=(q,code)=>{const r=execute(q,code);return !r.error&&r.results.every
 test('validation rejects known wrong implementations and accepts safe-integer boundaries in training and assessment',()=>{
  const mutants=[valid.replace('Number.isSafeInteger','Number.isInteger'),valid.replace('o.amount>=0','o.amount>0&&o.amount<Number.MAX_SAFE_INTEGER'),valid.replace('Number.isSafeInteger(o.amount)','Number.isSafeInteger(Number(o.amount))'),valid.replace("o.status==='paid'&&",''),valid.replace('throw new TypeError()','return 0'),valid.replace('throw new TypeError()','throw new Error()'),valid.replace('o.amount>=0','true')];
  for(const mode of ['train','exam']){const q=makeQuestion('validation',1,mode);assert.equal(q.contentRevision,2);assert.equal(passes(q,valid),true);for(const mutant of mutants)assert.equal(passes(q,mutant),false,mutant);}
- const integrated=stageQuestions('S1').find(q=>q.fn==='buildReport');assert.equal(passes(integrated,build),true);assert.equal(passes(integrated,build.replace('Number.isSafeInteger','Number.isInteger')),false);
+ const integrated=stageQuestions('S1').find(q=>q.fn==='buildReport');
+ assert.equal(passes(integrated,build),true);
+ const integratedMutants = [
+  build.replace('Number.isSafeInteger','Number.isInteger'),
+  build.replace("typeof o.customer!=='string'||",''),
+  build.replace("||!['paid','cancelled'].includes(o.status)",''),
+  build.replace("for(const o of records){","for(const o of records){if(o?.status==='cancelled')continue;"),
+  build.replace('if(!Array.isArray(records))throw new TypeError();','')
+ ];
+ for (const mutant of integratedMutants) assert.equal(passes(integrated,mutant),false,mutant);
 });
 test('unrelated and repeated successful questions cannot clear failed concepts',async()=>{
  const state={route:freshRoute()};state.route.progress.values={trained:[0,1,2,3],passed:false,needs:0};

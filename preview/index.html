@@ -27,6 +27,7 @@
     @media (prefers-reduced-motion: reduce) { .sample:target, .sample.is-highlighted { animation: none; } }
     .sample h2 { margin: 0; font-size: 1.25rem; }
     .sample p { margin: 10px 0; }
+    .sample .sample-label { margin: 0 0 8px; color: #405955; font-size: .9rem; font-weight: 650; }
     pre { margin: 14px 0; padding: 14px; background: #193333; color: #e4f6e8; border-radius: 8px; overflow-x: auto; font-size: .9rem; line-height: 1.6; }
     .concept { margin: 0 0 14px; border: 1px solid #d5dfd8; border-radius: 8px; background: #f6f7f2; }
     .concept summary { padding: 10px 12px; color: #1b594b; font-weight: 650; cursor: pointer; }
@@ -37,7 +38,7 @@
     .choices { display: flex; flex-wrap: wrap; gap: 8px; }
     .choices label { display: flex; align-items: center; gap: 6px; padding: 7px 12px 7px 8px; border: 1px solid #d5dfd8; border-radius: 8px; cursor: pointer; }
     .button { display: inline-block; border: 1px solid #25594c; border-radius: 8px; padding: 9px 14px; color: #fff; background: #25594c; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
-    .arrow-down { display: none; }
+    .mobile-jump { display: none; }
     .answer { margin-top: 16px; padding: 0 14px 14px; border: 1px solid #d5dfd8; border-inline-start-width: 4px; border-radius: 8px; }
     .answer[data-outcome="correct"] { background: #eaf6ed; border-color: #3b8051; color: #1b5230; }
     .answer[data-outcome="incorrect"] { background: #fff0ec; border-color: #ac503e; color: #812c20; }
@@ -56,8 +57,7 @@
       .wrap { width: calc(100% - 32px); }
       .hero, .route-grid { grid-template-columns: minmax(0, 1fr); }
       .hero { padding-bottom: 32px; }
-      .arrow-right { display: none; }
-      .arrow-down { display: inline; }
+      .mobile-jump { display: inline-block; }
     }
   </style>
   <script defer src="/preview.js"></script>
@@ -65,16 +65,17 @@
 <body>
   <header class="wrap">
     <span class="brand"><span class="mark" aria-hidden="true">d/</span> DevLabs</span>
-    <a href="/workbench">试教工作台</a>
+    <a class="button" href="/pilot">注册或登录</a>
   </header>
   <main class="wrap">
     <div class="hero">
       <div>
         <h1>从读懂一段代码，<br>到交付一个项目</h1>
         <p class="lead">先预测结果，再检验判断。沿着订单服务练习调试、测试、HTTP 和 Git 交付。</p>
-        <a id="start-sample" class="button" href="#sample">看题并作答 <span class="arrow-right" aria-hidden="true">→</span><span class="arrow-down" aria-hidden="true">↓</span></a>
+        <a id="start-sample" class="button mobile-jump" href="#sample">看题并作答 <span aria-hidden="true">↓</span></a>
       </div>
       <section id="sample" class="sample" tabindex="-1" aria-labelledby="sample-title">
+        <p class="sample-label">体验工作台</p>
         <div id="first-exercise">
           <h2 id="sample-title">未付款的订单算营业额吗？</h2>
           <p>下面有两笔订单。预测这段代码会输出什么。</p>
@@ -186,10 +187,18 @@ console.log(total);</code></pre>
             <li>语言应用：写统计函数，构造反例，修复并验证。</li>
             <li>工程基础：为订单服务补上文件存储和 HTTP 接口，完成 Git 交付。</li>
           </ol>
-          <p><a href="https://github.com/glwang-g/dev-labs#%E5%90%AF%E5%8A%A8">在本机开始</a> · <a href="/workbench">进入试教工作台</a>（需要访问密码）</p>
+          <p><a href="/pilot">注册或登录工作台</a> · <a href="#local-start">在本机开始完整练习</a></p>
         </div>
         <div><h3>Rust × Pi 编程 Agent</h3><p>面向已有开发经验的学员，练习流式输出、工具循环和事件回放。</p></div>
       </div>
+    </section>
+    <section id="local-start" class="routes" aria-labelledby="local-title">
+      <h2 id="local-title">在本机开始完整练习</h2>
+      <p>先准备 Node.js 25.8 或以上及 Git。如果已下载 DevLabs，从项目目录运行 <code>npm start</code>。首次使用可在终端运行：</p>
+      <pre><code>git clone https://github.com/glwang-g/dev-labs.git
+cd dev-labs
+npm start</code></pre>
+      <p>服务启动后，在同一台电脑打开 <a href="http://127.0.0.1:4317/">本机工作台（127.0.0.1:4317）</a>。默认单学员模式无需登录。</p>
     </section>
   </main>
   <footer class="wrap">公开体验免登录。本站用匿名浏览器标识统计独立访问。</footer>

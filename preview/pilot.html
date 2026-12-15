@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>注册与登录 · DevLabs</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172f30; background: #f6f7f2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(760px, calc(100% - 32px)); margin: clamp(24px, 8vw, 80px) auto; }
+    h1 { margin: 20px 0 10px; font-size: clamp(2rem, 6vw, 3.25rem); }
+    p { line-height: 1.65; }
+    a { color: #1b594b; text-underline-offset: .25em; }
+    a:focus-visible { outline: 3px solid #397f68; outline-offset: 3px; }
+    .roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .role { padding: 18px; border: 1px solid #d5dfd8; border-radius: 12px; background: #fff; }
+    .role h2 { margin: 0; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .primary { display: inline-block; padding: 8px 12px; border-radius: 7px; color: #fff; background: #25594c; text-decoration: none; }
+    .gate { padding: 12px; background: #edf5ef; border-inline-start: 3px solid #397f68; }
+    @media (max-width: 560px) { .roles { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/workbench">← 返回公开体验</a>
+    <h1>进入 DevLabs 工作台</h1>
+    <p class="gate">学生使用显示名、邮箱和密码注册即可开始。教师使用组织者开通的账号。</p>
+    <div class="roles">
+      <section class="role" aria-labelledby="student">
+        <h2 id="student">学生</h2>
+        <p>首次参加可用邮箱注册。已有学生账号可直接登录并继续原来的进度。</p>
+        <div class="actions">
+          <a class="primary" href="/pilot-access?account=1&amp;mode=register">学生注册</a>
+          <a href="/pilot-access?account=1">学生登录</a>
+        </div>
+      </section>
+      <section class="role" aria-labelledby="teacher">
+        <h2 id="teacher">教师</h2>
+        <p>教师账号由试教组织者开通。请使用已开通的教师邮箱和密码登录。</p>
+        <a class="primary" href="/pilot-access?account=1">教师登录</a>
+      </section>
+    </div>
+    <p><a href="/pilot-access?account=1&amp;mode=admin">管理员登录</a></p>
+  </main>
+</body>
+</html>

@@ -10,6 +10,7 @@ async function request(url, body) {
 }
 
 const query = new URLSearchParams(location.search);
+const nextPractice = query.get('practice')==='cancel-counterexample'?'cancel-counterexample':null;
 async function openWorkspace() {
   app.innerHTML = '<p class="loading" role="status">正在准备你的实验台…</p>';
   let session;
@@ -31,6 +32,19 @@ async function openWorkspace() {
   session.learnerName = teacher ? selected?.studentName : null;
   useSession(session);
 
+  if(principal?.role==='admin'){
+    await renderAdmin(principal);
+    return;
+  }
+
+  if(session.publicRegistration){
+    if(principal?.role==='student'&&!query.has('account')){
+      const {showOnlineWorkbench}=await import('./online-workbench.js');
+      await showOnlineWorkbench(app,principal,nextPractice);
+    }else render(session,principal,teacher,relationships);
+    return;
+  }
+
   if (!session.enabled || (principal && !query.has('account') && (!teacher || selected))) {
     await import('./app.js');
   } else {
@@ -38,13 +52,57 @@ async function openWorkspace() {
   }
 }
 
+async function renderAdmin(principal) {
+  app.innerHTML=`<main class="account-page">
+    <div class="intro"><div><h1>管理员工作台</h1><p>${esc(principal.name)} · 超级管理员</p></div><button id="admin-logout" type="button">退出登录</button></div>
+    <section class="panel below-body"><h2>开通教师账号</h2>
+      <form class="account-form" id="admin-teacher">
+        <label>教师显示名<input name="name" class="text-field" required maxlength="60" autocomplete="off"></label>
+        <label>教师邮箱<input name="email" type="email" class="text-field" required maxlength="254" autocomplete="off"></label>
+        <label>初始密码<input name="password" type="password" class="text-field" required minlength="10" maxlength="128" autocomplete="new-password"></label>
+        <button class="primary">开通教师账号</button>
+      </form>
+      <p>请私下把邮箱和初始密码交给教师。</p>
+      <p id="admin-status" role="status"></p>
+    </section>
+    <section class="panel below-body"><h2>已开通的教师</h2><ul id="admin-teachers"></ul></section>
+  </main>`;
+  const form=app.querySelector('#admin-teacher'), status=app.querySelector('#admin-status');
+  const submit=form.querySelector('button'), list=app.querySelector('#admin-teachers');
+  submit.disabled=true;
+  const show=teachers=>{list.innerHTML=teachers.length?teachers.map(({name,email})=>`<li>${esc(name)} · ${esc(email)}</li>`).join(''):'<li>还没有教师账号。</li>';};
+  app.querySelector('#admin-logout').onclick=async()=>{
+    try {await request('/api/session',{action:'logout'});location.assign('/?account=1&mode=admin');}
+    catch(error){status.textContent=error.message;}
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    submit.disabled=true;
+    status.textContent='正在开通…';
+    try {
+      const {teacher,teachers}=await request('/api/admin/teachers',Object.fromEntries(new FormData(form)));
+      show(teachers);
+      form.reset();
+      status.textContent='已开通教师账号 '+teacher.email+'。';
+    }catch(error){status.textContent=error.message;}
+    finally {submit.disabled=false;}
+  };
+  try {show((await request('/api/admin/teachers')).teachers);}
+  catch(error){status.textContent=error.message;}
+  finally {submit.disabled=false;}
+}
+
 function render(session, principal, teacher, relationships) {
   const active = relationships.filter(relation => relation.status === 'active');
   const pending = relationships.filter(relation => relation.status === 'pending');
   const register = query.get('mode') === 'register';
+  const adminLogin = query.get('mode') === 'admin';
+  const practice = session.publicRegistration&&!adminLogin?nextPractice:null;
+  const practiceSuffix = practice?'&amp;practice='+practice:'';
   app.innerHTML = `<main class="account-page"><h1>${teacher?'我的学生':principal?.role==='student'?'我的账号':'进入 DevLabs'}</h1>
     <p id="account-error" role="alert"></p>
-    ${!principal || principal.role==='guest' ? `<section class="panel below-body"><h2>${register?'注册学生账号':'登录'}</h2>
+    ${!principal || principal.role==='guest' ? `<section class="panel below-body"><h2>${register?'注册学生账号':adminLogin?'管理员登录':'登录'}</h2>
+      ${practice?'<p>进入工作台后，继续练习「取消报名后，谁该递补？」。</p>':''}
       <form id="account-auth" class="account-form">
         ${register?'<label>显示名<input class="text-field" name="name" required maxlength="60" autocomplete="name"></label>':''}
         <label>邮箱<input class="text-field" name="email" type="email" required maxlength="254" autocomplete="email"></label>
@@ -52,17 +110,17 @@ function render(session, principal, teacher, relationships) {
         ${principal?.role==='guest'?'<p id="guest-preview" role="status">正在读取匿名练习…</p><label><input type="checkbox" disabled name="importGuest"> 迁移当前匿名练习至空白学生工作区</label>':''}
         <button class="primary">${register?'注册并登录':'登录'}</button>
       </form>
-      <div class="actions"><a href="/?account=1${register?'':'&mode=register'}">${register?'已有账号，去登录':'注册学生账号'}</a>
-      <a href="/?account=1&device=1">试教设备预检</a>
-      ${principal ? '<a href="/">继续匿名体验</a>' : '<button data-session="guest">匿名体验</button>'}</div>
-      <p>匿名也可以练习。注册登录后可以选择导师。</p></section>`
+      <div class="actions">${adminLogin?'':'<a href="/?account=1'+(register?'':'&amp;mode=register')+practiceSuffix+'">'+(register?'已有账号，去登录':'注册学生账号')+'</a>'}
+      ${session.publicRegistration?'':'<a href="/?account=1&device=1">试教设备预检</a>'}
+      ${session.publicRegistration?'<a href="/workbench">返回免登录体验</a>':principal ? '<a href="/">继续匿名体验</a>' : '<button data-session="guest">匿名体验</button>'}</div>
+      <p>${session.publicRegistration?'学生注册后可直接进入在线工作台。教师账号由试教组织者开通。':'匿名也可以练习。注册登录后可以选择导师。'}</p></section>`
     : `<section class="panel below-body"><p>${esc(principal.name)} · ${teacher?'教师':'学生'}</p>
       ${teacher?'':'<a href="/">进入学生工作台</a>'} <button data-session="logout">退出登录</button></section>
       <section class="panel below-body"><h2>${teacher?'已绑定的学生':'我的老师'}</h2>
-      ${teacher && active.length ? `<a class="button-link" href="/?learner=${encodeURIComponent(active[0].student)}&view=club-pilot">打开社团试教复盘</a>` : ''}
-      ${teacher && active.length ? `<a href="/?learner=${encodeURIComponent(active[0].student)}&view=followups">教师跟进队列</a>` : ''}
+      ${teacher && active.length && !session.publicRegistration ? `<a class="button-link" href="/?learner=${encodeURIComponent(active[0].student)}&view=club-pilot">打开社团试教复盘</a>` : ''}
+      ${teacher && active.length && !session.publicRegistration ? `<a href="/?learner=${encodeURIComponent(active[0].student)}&view=followups">教师跟进队列</a>` : ''}
       ${active.length ? active.map(relation=>`<p>${esc(teacher?relation.studentName:relation.teacherName)}
-      ${teacher?` <a href="/?learner=${encodeURIComponent(relation.student)}">进入学生记录</a>`:''}
+      ${teacher&&!session.publicRegistration?` <a href="/?learner=${encodeURIComponent(relation.student)}">进入学生记录</a>`:''}
       <button data-relation="end" data-id="${esc(relation.id)}">解除绑定</button></p>`).join('') : '<p>暂无绑定。</p>'}
       ${teacher || !active.length ? `<form class="account-form" id="account-request">
         ${teacher?'<label>已注册学生的邮箱<input name="email" class="text-field" type="email" required maxlength="254"></label>'
@@ -107,7 +165,8 @@ function render(session, principal, teacher, relationships) {
   document.querySelector('#account-auth')?.addEventListener('submit',event=>{
     event.preventDefault();
     const {importGuest,...credentials}=Object.fromEntries(new FormData(event.currentTarget));
-    perform('/api/session',{...credentials,importGuest:importGuest==='on',action:register?'register':'login'},'/');
+    perform('/api/session',{...credentials,importGuest:importGuest==='on',action:register?'register':'login'},
+      practice?'/?practice='+encodeURIComponent(practice):'/');
   });
   document.querySelector('#account-request')?.addEventListener('submit',event=>{
     event.preventDefault();

@@ -52,6 +52,9 @@
     .routes p { margin: 6px 0 0; color: #405955; }
     .routes ol { padding-inline-start: 1.4em; line-height: 1.7; }
     .routes li + li { margin-top: 5px; }
+    .route-next { display: none; margin: 12px 0; padding: 14px; border-inline-start: 3px solid #397f68; background: #edf5ef; }
+    #js-route:target .route-next { display: block; }
+    .route-next .button { margin-top: 10px; }
     .local-guide summary { color: #405955; cursor: pointer; }
     footer { border-top: 1px solid #d5dfd8; padding: 16px 0 24px; color: #405955; font-size: .85rem; }
     @media (max-width: 720px) {
@@ -166,7 +169,7 @@ console.log(total);</code></pre>
             <div><h3>按规则应出现</h3><p>正式：阿青、小林<br>候补：空</p></div>
             <div><h3>原始工具实际输出</h3><p>正式：阿青<br>候补：小林</p></div>
           </div>
-          <p>正式练习从这个差异开始。你会修改报名规则，写一个能复现问题的测试，再用 Git 交付。</p>
+          <p>这个差异可以用来写一条回归测试。接下来先换一个情景，看看取消报名时如何找出候补递补的错误。</p>
           <details class="concept" hidden>
             <summary>本题知识点：区分规则和工具输出</summary>
             <div class="concept-content">
@@ -174,7 +177,7 @@ console.log(total);</code></pre>
               <a href="#club-choice">回到作答 ↑</a>
             </div>
           </details>
-          <a class="button" href="#js-route">查看 JavaScript 学习路线 ↓</a>
+          <a class="button" href="#js-route">看看接下来练什么 ↓</a>
         </div>
       </form>
     </section>
@@ -183,6 +186,11 @@ console.log(total);</code></pre>
       <div class="route-grid">
         <div id="js-route">
           <h3>JavaScript 订单服务</h3>
+          <div class="route-next">
+            <strong>下一项练习 · 取消报名后，谁该递补？</strong>
+            <p>对比两种取消情景，找出哪一种能暴露候补规则的错误。注册或登录后会直接打开这项练习，作答会保存到你的账号。</p>
+            <a class="button" href="/pilot-access?mode=register&amp;practice=cancel-counterexample">继续练习候补递补 →</a>
+          </div>
           <ol>
             <li>程序认知：预测变量、条件和循环的结果。</li>
             <li>语言应用：写统计函数，构造反例，修复并验证。</li>

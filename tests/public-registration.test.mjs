@@ -1,0 +1,98 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {createAccounts} from '../lib/accounts.mjs';
+
+test('public registration opens a bounded account workspace without granting execution',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-public-registration-'));
+  process.env.DEVLABS_DATA_DIR=dir;
+  const {createServer}=await import('../server.mjs');
+  const server=createServer({accountMode:true,publicRegistration:true});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+    await fs.rm(dir,{recursive:true,force:true});
+  });
+  const base='http://127.0.0.1:'+server.address().port;
+  function client(){
+    let cookie='', id='';
+    return async (route,{body,status=200,override}={})=>{
+      const response=await fetch(base+'/api/'+route,{
+        method:body?'POST':'GET',
+        headers:{cookie,'x-devlabs-account':override||id,'content-type':'application/json'},
+        body:body&&JSON.stringify(body)
+      });
+      const result=await response.json();
+      assert.equal(response.status,status,JSON.stringify(result));
+      const setCookie=response.headers.get('set-cookie');
+      if(setCookie){
+        assert.match(setCookie,/HttpOnly; SameSite=Strict;.*Secure/);
+        cookie=setCookie.split(';')[0];
+        id=result.principal?.id||'';
+      }
+      return result;
+    };
+  }
+  const first=client(), second=client();
+  assert.equal((await first('session')).publicRegistration,true);
+  await first('online-practice',{status:401});
+  await first('session',{body:{action:'guest'},status:403});
+  const create=(request,name)=>request('session',{body:{action:'register',role:'teacher',
+    name,email:name+'@example.test',password:'only for test 123'}});
+  const registered=await create(first,'one');
+  assert.equal(registered.principal.role,'student');
+  const old=registered.principal.id;
+  await create(second,'two');
+  assert.equal((await first('online-practice')).exercises.length,3);
+  await second('online-practice',{override:old,status:409});
+  const body={exercise:'signup-capacity',caseId:'one-seat',prediction:'正式名单'};
+  const {attempt,attempts}=await first('online-practice',{body});
+  assert.equal(attempt.actual,'候补名单');
+  assert.equal(attempt.expected,'正式名单');
+  assert.equal(attempts.length,1);
+  await first('online-practice',{body});
+  assert.equal((await first('online-practice')).attempts.length,1);
+  assert.deepEqual((await second('online-practice')).attempts,[]);
+  await first('online-practice',{body:{...body,caseId:'not-a-fixture'},status:400});
+  for(const endpoint of ['run','route','file','git','club-project','rust-pi','custom-tasks','inventory-port','ai','export']){
+    await first(endpoint,{body:{action:'run',code:'throw new Error()'},status:403});
+  }
+  await first('session',{body:{action:'logout'}});
+  await first('online-practice',{status:401});
+  await first('session',{body:{action:'login',email:'one@example.test',password:'only for test 123'}});
+  assert.equal((await first('online-practice')).attempts.length,1);
+  const script=await fetch(base+'/online-workbench.js');
+  assert.equal(script.status,200);
+
+  const credentials=name=>({name,email:name+'@example.test',password:'only for test 123'});
+  const database=createAccounts(path.join(dir,'accounts.sqlite'));
+  try {
+    await assert.rejects(database.bootstrapAdmin(credentials('one')),error=>error.status===409);
+    const admin=await database.bootstrapAdmin(credentials('manager'));
+    assert.equal(admin.role,'admin');
+    await assert.rejects(database.bootstrapAdmin(credentials('second-manager')),error=>error.status===409);
+    assert.deepEqual(database.teachers(),[]);
+    await client()('admin/teachers',{status:401});
+    await first('admin/teachers',{override:admin.id,status:403});
+    await first('admin/teachers',{body:credentials('blocked'),status:403});
+    const signed=client();
+    assert.equal((await signed('session',{body:{action:'login',...credentials('manager')}})).principal.role,'admin');
+    await signed('admin/teachers',{override:old,status:409});
+    await signed('online-practice',{status:403});
+    await signed('relationships',{body:{action:'request',email:'one@example.test'},status:403});
+    const created=await signed('admin/teachers',{body:{...credentials('new-teacher'),role:'admin'},status:201});
+    assert.equal(created.teacher.role,'teacher');
+    assert.equal(created.teacher.password,undefined);
+    assert.equal(created.teacher.secret,undefined);
+    assert.deepEqual((await first('session')).teachers,[{id:created.teacher.id,name:'new-teacher'}]);
+    await first('relationships',{body:{action:'request',teacherId:admin.id},status:404});
+    const teacher=client();
+    assert.equal((await teacher('session',{body:{action:'login',...credentials('new-teacher')}})).principal.role,'teacher');
+    await teacher('admin/teachers',{body:credentials('also-blocked'),status:403});
+    await signed('admin/teachers',{body:credentials('new-teacher'),status:409});
+    assert.equal((await signed('admin/teachers')).teachers.length,1);
+  }finally{database.close();}
+});

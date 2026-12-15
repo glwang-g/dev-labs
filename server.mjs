@@ -62,7 +62,7 @@ import { completionPolicy } from './public/completion-policy.js';
 import { stageCompletion, nextStageTask } from './public/journey.js';
 import {trialApis,trialOrigin,verifyTrialImage,createTrialRunner,trialDockerCommand} from './lib/trial-runtime.mjs';
 import {starterPractice,followupEntries,portfolioItems} from './lib/learning-extras.mjs';
-import {handleGuidedPractice} from './lib/guided-practice.mjs';
+import {handleGuidedPractice,guidedPracticeResult} from './lib/guided-practice.mjs';
 import {createCustomTasks,isTeacherTaskAction} from './lib/custom-tasks.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -659,7 +659,7 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/rust-pi.js':'rust-pi.js', '/': 'index.html', '/app.js': 'app.js', '/student-resume.js':'student-resume.js', '/accounts.js':'accounts.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-review-batches.js':'practice-review-batches.js', '/practice-capabilities.js':'practice-capabilities.js', '/practice-route.js':'practice-route.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/rust-pi.js':'rust-pi.js', '/': 'index.html', '/app.js': 'app.js', '/student-resume.js':'student-resume.js', '/accounts.js':'accounts.js', '/online-workbench.js':'online-workbench.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-review-batches.js':'practice-review-batches.js', '/practice-capabilities.js':'practice-capabilities.js', '/practice-route.js':'practice-route.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);
@@ -687,8 +687,9 @@ async function pilotSession(owner,id,sessions) {
   return selected;
 }
 export const initialize = legacy.initialize;
-export function createServer({ accountMode = false, trial } = {}) {
+export function createServer({ accountMode = false, trial, publicRegistration = false } = {}) {
   if (trial&&!accountMode) throw new Error('多设备试教需要账号模式。');
+  if(publicRegistration&&(!accountMode||trial))throw new Error('公网注册需要独立的账号模式。');
   const accounts = accountMode ? createAccounts(path.join(BASE,'accounts.sqlite')) : null;
   const workspaces = new Map();
   async function activePilotFor(principal,links=accounts?.list(principal)) {
@@ -725,11 +726,29 @@ export function createServer({ accountMode = false, trial } = {}) {
     if (req.headers.origin && !origins.includes(req.headers.origin)) return json(res, 403, { error: '来源不匹配' });
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
     const url = new URL(req.url, origins[0]);
+    if (publicRegistration&&url.pathname.startsWith('/api/')&&
+        !['/api/session','/api/guest-preview','/api/relationships','/api/online-practice','/api/admin/teachers'].includes(url.pathname)) {
+      return json(res,403,{error:'这个操作需要在本机工作台完成。'});
+    }
     if (trial&&url.pathname.startsWith('/api/')&&!trialApis.has(url.pathname)) {
       return json(res,403,{error:'多设备试教仅开放社团项目和对应教师记录。'});
     }
     try {
       const principal=accounts?.session(req);
+      if(url.pathname==='/api/admin/teachers'){
+        if(!principal)return json(res,401,{error:'请登录管理员账号。'});
+        if(principal.role!=='admin')return json(res,403,{error:'只有管理员可以开通教师账号。'});
+        if(req.headers['x-devlabs-account']!==principal.id)return json(res,409,{error:'会话已改变，请刷新页面。'});
+        if(req.method==='GET')return json(res,200,{teachers:accounts.teachers()});
+        if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
+        const body=await bodyOf(req);
+        accounts.throttle(body);
+        const teacher=await accounts.add(body,'teacher');
+        return json(res,201,{teacher,teachers:accounts.teachers()});
+      }
+      if(principal?.role==='admin'&&url.pathname.startsWith('/api/')&&url.pathname!=='/api/session'){
+        return json(res,403,{error:'管理员账号用于开通教师，请使用教师账号进行教学。'});
+      }
       if (url.pathname==='/api/quick-start'&&req.method==='GET') {
         const guide=await fs.readFile(path.join(ROOT,'docs','QUICK_START.md'),'utf8');
         const [,student,teacher]=guide.split(/^## .+$/m);
@@ -739,7 +758,7 @@ export function createServer({ accountMode = false, trial } = {}) {
       if (url.pathname==='/api/session' && req.method==='GET') {
         const links=accounts?.list(principal);
         const joined=await activePilotFor(principal,links);
-        return json(res,200,{enabled:accountMode, trial:Boolean(trial), principal:principal||null,...links,
+        return json(res,200,{enabled:accountMode, trial:Boolean(trial), publicRegistration, principal:principal||null,...links,
           ...(joined?{activePilot:{title:joined.title,startedAt:joined.startedAt}}:{})});
       }
       if (url.pathname==='/api/device-check'&&req.method==='GET') {
@@ -829,12 +848,13 @@ export function createServer({ accountMode = false, trial } = {}) {
         const body=await bodyOf(req);
         let next;
         if (body.action==='guest') {
+          if(publicRegistration)return json(res,403,{error:'匿名访客可使用公开体验。请注册后使用在线工作台。'});
           if (principal) return json(res,409,{error:'当前浏览器已有会话，请先退出。'});
           next={role:'guest',id:randomUUID()};
         } else if (body.action==='logout') {
           if (!principal || req.headers['x-devlabs-account']!==principal.id) return json(res,409,{error:'会话已改变，请刷新页面。'});
           accounts.abandon(req);
-          res.setHeader('set-cookie','devlabs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(trial?'; Secure':''));
+          res.setHeader('set-cookie','devlabs_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(trial||publicRegistration?'; Secure':''));
           return json(res,200,{ok:true});
         } else if (['register','login'].includes(body.action)) {
           if (principal && principal.role!=='guest') return json(res,409,{error:'请先退出当前账号。'});
@@ -852,7 +872,7 @@ export function createServer({ accountMode = false, trial } = {}) {
           }
           if (principal) accounts.abandon(req);
         } else return json(res,400,{error:'未知的账号操作。'});
-        accounts.newSession(res,next,Boolean(trial));
+        accounts.newSession(res,next,Boolean(trial||publicRegistration));
         return json(res,200,{principal:next});
       }
 
@@ -862,6 +882,19 @@ export function createServer({ accountMode = false, trial } = {}) {
       if (url.pathname==='/api/relationships' && req.method==='POST') {
         accounts.changeRelation(principal,await bodyOf(req));
         return json(res,200,accounts.list(principal));
+      }
+      if(publicRegistration){
+        if(url.pathname!=='/api/online-practice'||principal.role!=='student')return json(res,403,{error:'这项在线练习仅向学生账号开放。'});
+        const ids=['signup-capacity','cancel-counterexample','release-regression'];
+        if(req.method==='GET'){
+          const exercises=ids.map(id=>({id,...guidedPracticeResult({exercise:id,action:'open'})}));
+          return json(res,200,{exercises,attempts:accounts.onlinePractice(principal.id)});
+        }
+        if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
+        const body=await bodyOf(req);
+        if(!ids.includes(body.exercise))return json(res,400,{error:'请选择一项在线练习。'});
+        const attempt=guidedPracticeResult({...body,action:'run'});
+        return json(res,200,{attempt,attempts:accounts.onlinePractice(principal.id,attempt)});
       }
       if (url.pathname==='/api/device-check'&&req.method==='POST') req.activePilot=await activePilotFor(principal);
 
@@ -892,16 +925,19 @@ export function createServer({ accountMode = false, trial } = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (Number(process.versions.node.split('.')[0]) < 25) throw new Error('请使用 Node.js 25.8 或更高版本');
-  if (process.argv[2] === 'create-teacher') {
+  if (['create-teacher','create-admin'].includes(process.argv[2])) {
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     const accounts = createAccounts(path.join(BASE,'accounts.sqlite'));
     try {
-      const created = await accounts.add(JSON.parse(Buffer.concat(chunks).toString()),'teacher');
-      console.log('教师账号已开通：'+created.email);
+      const details=JSON.parse(Buffer.concat(chunks).toString());
+      const created=process.argv[2]==='create-admin'?await accounts.bootstrapAdmin(details):await accounts.add(details,'teacher');
+      console.log((created.role==='admin'?'超级管理员':'教师账号')+'已开通：'+created.email);
     } finally {accounts.close();}
   } else {
     const accountMode=process.env.DEVLABS_ACCOUNTS==='1';
+    const publicRegistration=process.env.DEVLABS_PUBLIC_REGISTRATION==='1';
+    if(publicRegistration&&(!accountMode||process.env.DEVLABS_TRIAL_ORIGIN))throw new Error('公网注册需要独立的账号模式。');
     if (process.env.DEVLABS_TRIAL_ORIGIN) {
       if (!accountMode) throw new Error('请先启用 DEVLABS_ACCOUNTS=1。');
       if (!process.env.DEVLABS_TRIAL_KEY||!process.env.DEVLABS_TRIAL_CERT) {
@@ -916,7 +952,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       server.listen(Number(origin.port||443),origin.hostname,()=>console.log('DevLabs 内网试教 '+origin.origin));
     } else {
       if (!accountMode) await initialize();
-      const server=createServer({accountMode}), port=Number(process.env.PORT || 4317);
+      const server=createServer({accountMode,publicRegistration}), port=Number(process.env.PORT || 4317);
       server.listen(port,'127.0.0.1',()=>console.log(`DevLabs：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
     }
   }

@@ -30,8 +30,8 @@ const explanations = {
   },
   club: {
     correct: 'confirmed',
-    success: '预测正确',
-    mistake: '预测错误',
+    success: '你的答案符合规则',
+    mistake: '答案有误',
     solution: '按规则，小林应该进入正式名单。',
     reason: { waiting: '两个人可以报名，阿青只占了一个名额。' }
   }

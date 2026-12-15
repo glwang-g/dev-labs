@@ -4,6 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createAccounts} from '../lib/accounts.mjs';
+import {onlinePracticeTrack} from '../lib/curriculum.mjs';
+import club from '../templates/club-signup/signup.cjs';
+import inventory from '../templates/inventory-transfer/store-broken.cjs';
 
 test('public registration opens a bounded account workspace without granting execution',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-public-registration-'));
@@ -46,15 +49,32 @@ test('public registration opens a bounded account workspace without granting exe
   assert.equal(registered.principal.role,'student');
   const old=registered.principal.id;
   await create(second,'two');
-  assert.equal((await first('online-practice')).exercises.length,3);
+  const {exercises,progress,language,area}=await first('online-practice');
+  assert.equal(exercises.length,3);
+  assert.equal(language,onlinePracticeTrack.language);
+  assert.equal(area,onlinePracticeTrack.area);
+  assert.deepEqual(exercises.map(item=>item.id),onlinePracticeTrack.exerciseIds);
+  assert.ok(exercises.every(item=>item.concept));
+  assert.ok(Object.values(progress).every(item=>!item.passed&&item.cases.every(scenario=>scenario.status==='pending')));
+  assert.equal(exercises.find(item=>item.id==='signup-capacity').exampleSource,club.signUp.toString());
+  const cancelSource=exercises.find(item=>item.id==='cancel-counterexample').exampleSource;
+  assert.ok(cancelSource.includes(club.cancel.toString()));
+  assert.match(cancelSource,/function cancelAndPromote\(/);
+  const releaseSource=exercises.find(item=>item.id==='release-regression').exampleSource;
+  assert.ok(releaseSource.includes(inventory.createInventory.toString()));
+  assert.match(releaseSource,/function stockAfterRelease\(/);
   await second('online-practice',{override:old,status:409});
   const body={exercise:'signup-capacity',caseId:'one-seat',prediction:'正式名单'};
-  const {attempt,attempts}=await first('online-practice',{body});
+  const {attempt,attempts,progress:partial}=await first('online-practice',{body});
   assert.equal(attempt.actual,'候补名单');
   assert.equal(attempt.expected,'正式名单');
+  assert.deepEqual(attempt.actualLists,{confirmed:['阿青'],waiting:['小林']});
   assert.equal(attempts.length,1);
+  assert.equal(partial.passed,false);
+  assert.deepEqual(partial.cases.map(item=>item.status),['passed','pending']);
+  assert.equal(partial.takeaway,undefined);
   await first('online-practice',{body});
-  assert.equal((await first('online-practice')).attempts.length,1);
+  assert.deepEqual((await first('online-practice')).attempts.map(item=>item.actualLists),[attempt.actualLists]);
   assert.deepEqual((await second('online-practice')).attempts,[]);
   await first('online-practice',{body:{...body,caseId:'not-a-fixture'},status:400});
   for(const endpoint of ['run','route','file','git','club-project','rust-pi','custom-tasks','inventory-port','ai','export']){
@@ -64,6 +84,14 @@ test('public registration opens a bounded account workspace without granting exe
   await first('online-practice',{status:401});
   await first('session',{body:{action:'login',email:'one@example.test',password:'only for test 123'}});
   assert.equal((await first('online-practice')).attempts.length,1);
+  const full={...body,caseId:'full'};
+  const wrong=await first('online-practice',{body:full});
+  assert.equal(wrong.progress.passed,false);
+  assert.deepEqual(wrong.progress.cases.map(item=>item.status),['passed','retry']);
+  const correct=await first('online-practice',{body:{...full,prediction:'候补名单'}});
+  assert.equal(correct.progress.passed,true);
+  assert.ok(correct.progress.takeaway);
+  assert.deepEqual((await first('online-practice')).progress['signup-capacity'],correct.progress);
   const script=await fetch(base+'/online-workbench.js');
   assert.equal(script.status,200);
 

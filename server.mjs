@@ -56,13 +56,13 @@ import { fileURLToPath } from 'node:url';
 import {runLocalCommand} from './lib/local-command.mjs';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { tasks, stages, publicTasks } from './lib/curriculum.mjs';
+import { tasks, stages, publicTasks, onlinePracticeTrack } from './lib/curriculum.mjs';
 import { casesFor } from './lib/checks.mjs';
 import { completionPolicy } from './public/completion-policy.js';
 import { stageCompletion, nextStageTask } from './public/journey.js';
 import {trialApis,trialOrigin,verifyTrialImage,createTrialRunner,trialDockerCommand} from './lib/trial-runtime.mjs';
 import {starterPractice,followupEntries,portfolioItems} from './lib/learning-extras.mjs';
-import {handleGuidedPractice,guidedPracticeResult} from './lib/guided-practice.mjs';
+import {handleGuidedPractice,guidedPracticeResult,guidedPracticeProgress} from './lib/guided-practice.mjs';
 import {createCustomTasks,isTeacherTaskAction} from './lib/custom-tasks.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -885,16 +885,19 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
       }
       if(publicRegistration){
         if(url.pathname!=='/api/online-practice'||principal.role!=='student')return json(res,403,{error:'这项在线练习仅向学生账号开放。'});
-        const ids=['signup-capacity','cancel-counterexample','release-regression'];
+        const {language,area,exerciseIds:ids}=onlinePracticeTrack;
         if(req.method==='GET'){
           const exercises=ids.map(id=>({id,...guidedPracticeResult({exercise:id,action:'open'})}));
-          return json(res,200,{exercises,attempts:accounts.onlinePractice(principal.id)});
+          const attempts=accounts.onlinePractice(principal.id);
+          const progress=Object.fromEntries(ids.map(id=>[id,guidedPracticeProgress(id,attempts)]));
+          return json(res,200,{language,area,exercises,attempts,progress});
         }
         if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
         const body=await bodyOf(req);
         if(!ids.includes(body.exercise))return json(res,400,{error:'请选择一项在线练习。'});
         const attempt=guidedPracticeResult({...body,action:'run'});
-        return json(res,200,{attempt,attempts:accounts.onlinePractice(principal.id,attempt)});
+        const attempts=accounts.onlinePractice(principal.id,attempt);
+        return json(res,200,{attempt,attempts,progress:guidedPracticeProgress(attempt.exercise,attempts)});
       }
       if (url.pathname==='/api/device-check'&&req.method==='POST') req.activePilot=await activePilotFor(principal);
 

@@ -52,6 +52,7 @@
     .routes p { margin: 6px 0 0; color: #405955; }
     .routes ol { padding-inline-start: 1.4em; line-height: 1.7; }
     .routes li + li { margin-top: 5px; }
+    .local-guide summary { color: #405955; cursor: pointer; }
     footer { border-top: 1px solid #d5dfd8; padding: 16px 0 24px; color: #405955; font-size: .85rem; }
     @media (max-width: 720px) {
       .wrap { width: calc(100% - 32px); }
@@ -187,19 +188,20 @@ console.log(total);</code></pre>
             <li>语言应用：写统计函数，构造反例，修复并验证。</li>
             <li>工程基础：为订单服务补上文件存储和 HTTP 接口，完成 Git 交付。</li>
           </ol>
-          <p><a href="/pilot">注册或登录工作台</a> · <a href="#local-start">在本机开始完整练习</a></p>
         </div>
         <div><h3>Rust × Pi 编程 Agent</h3><p>面向已有开发经验的学员，练习流式输出、工具循环和事件回放。</p></div>
       </div>
     </section>
-    <section id="local-start" class="routes" aria-labelledby="local-title">
-      <h2 id="local-title">在本机开始完整练习</h2>
-      <p>先准备 Node.js 25.8 或以上及 Git。如果已下载 DevLabs，从项目目录运行 <code>npm start</code>。首次使用可在终端运行：</p>
-      <pre><code>git clone https://github.com/glwang-g/dev-labs.git
+    <details class="routes local-guide">
+      <summary>本机运行说明</summary>
+      <div id="local-start" tabindex="-1">
+        <p>先准备 Node.js 25.8 或以上及 Git。如果已下载 DevLabs，从项目目录运行 <code>npm start</code>。首次使用可在终端运行：</p>
+        <pre><code>git clone https://github.com/glwang-g/dev-labs.git
 cd dev-labs
 npm start</code></pre>
-      <p>服务启动后，在同一台电脑打开 <a href="http://127.0.0.1:4317/">本机工作台（127.0.0.1:4317）</a>。默认单学员模式无需登录。</p>
-    </section>
+        <p>服务启动后，在同一台电脑打开 <a href="http://127.0.0.1:4317/">本机工作台（127.0.0.1:4317）</a>。默认单学员模式无需登录。</p>
+      </div>
+    </details>
   </main>
   <footer class="wrap">公开体验免登录。本站用匿名浏览器标识统计独立访问。</footer>
 </body>

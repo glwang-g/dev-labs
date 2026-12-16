@@ -1,4 +1,5 @@
 import {createRustPi,rustPiEvidence,rustPiResume} from './lib/rust-pi.mjs';
+import {remoteRustVerifier} from './lib/rust-pi-remote.mjs';
 import {createAccounts} from './lib/accounts.mjs';
 import {importGuestWorkspace,workspaceContents} from './lib/workspace-copy.mjs';
 import {randomUUID} from 'node:crypto';
@@ -87,9 +88,9 @@ async function bodyOf(req) {
   }
   return body ? JSON.parse(body) : {};
 }
-function createWorkspace(DATA, trialRunner) {
+function createWorkspace(DATA, trialRunner, rustVerifier) {
 const PROJECT = path.join(DATA, 'order-service');
-const rustPi = createRustPi(path.join(DATA,'rust-pi'));
+const rustPi = createRustPi(path.join(DATA,'rust-pi'),Date.now,rustVerifier);
 const runCommand = (bin,args,options={}) => bin===process.execPath&&trialRunner ? trialRunner(args,options) :
   command(bin,args,{...options,home:DATA});
 const editable = ['store.cjs', 'app.cjs', 'README.md'];
@@ -346,6 +347,7 @@ async function handle(req, res, url, principal) {
         try {
           const body = await bodyOf(req);
           if(url.pathname==='/api/rust-pi'){
+            if(rustVerifier&&body.action==='coach')return json(res,403,{error:'在线 Rust 路线暂未开放 AI 导师。'});
             const lesson=await rustPi(state,body,askTutor); await persist(); return json(res,200,lesson);
           }
           if(url.pathname==='/api/practice-review-batches'){
@@ -687,7 +689,7 @@ async function pilotSession(owner,id,sessions) {
   return selected;
 }
 export const initialize = legacy.initialize;
-export function createServer({ accountMode = false, trial, publicRegistration = false } = {}) {
+export function createServer({ accountMode = false, trial, publicRegistration = false, rustVerifier } = {}) {
   if (trial&&!accountMode) throw new Error('多设备试教需要账号模式。');
   if(publicRegistration&&(!accountMode||trial))throw new Error('公网注册需要独立的账号模式。');
   const accounts = accountMode ? createAccounts(path.join(BASE,'accounts.sqlite')) : null;
@@ -709,7 +711,7 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
   async function workspaceFor(principal) {
     const id = principal.id;
     if (!workspaces.has(id)) {
-      const workspace=createWorkspace(path.join(BASE,principal.role==='guest'?'guests':'learners',id),trial?.run);
+      const workspace=createWorkspace(path.join(BASE,principal.role==='guest'?'guests':'learners',id),trial?.run,rustVerifier);
       const opening=workspace.initialize().then(()=>workspace).catch(error=>{workspaces.delete(id);throw error;});
       workspaces.set(id,opening);
     }
@@ -727,7 +729,8 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
     const url = new URL(req.url, origins[0]);
     if (publicRegistration&&url.pathname.startsWith('/api/')&&
-        !['/api/session','/api/guest-preview','/api/relationships','/api/online-practice','/api/admin/teachers'].includes(url.pathname)) {
+        !['/api/session','/api/guest-preview','/api/relationships','/api/online-practice','/api/admin/teachers'].includes(url.pathname)&&
+        !(rustVerifier&&url.pathname==='/api/rust-pi')) {
       return json(res,403,{error:'这个操作需要在本机工作台完成。'});
     }
     if (trial&&url.pathname.startsWith('/api/')&&!trialApis.has(url.pathname)) {
@@ -758,7 +761,7 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
       if (url.pathname==='/api/session' && req.method==='GET') {
         const links=accounts?.list(principal);
         const joined=await activePilotFor(principal,links);
-        return json(res,200,{enabled:accountMode, trial:Boolean(trial), publicRegistration, principal:principal||null,...links,
+        return json(res,200,{enabled:accountMode, trial:Boolean(trial), publicRegistration, rustPi:Boolean(rustVerifier), principal:principal||null,...links,
           ...(joined?{activePilot:{title:joined.title,startedAt:joined.startedAt}}:{})});
       }
       if (url.pathname==='/api/device-check'&&req.method==='GET') {
@@ -884,17 +887,30 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
         return json(res,200,accounts.list(principal));
       }
       if(publicRegistration){
+        if(rustVerifier&&url.pathname==='/api/rust-pi'){
+          if(principal.role!=='student')return json(res,403,{error:'Rust 练习仅向学生账号开放。'});
+          if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
+          const workspace=await workspaceFor(principal);
+          return await workspace.handle(req,res,url,principal);
+        }
         if(url.pathname!=='/api/online-practice'||principal.role!=='student')return json(res,403,{error:'这项在线练习仅向学生账号开放。'});
-        const {language,area,exerciseIds:ids}=onlinePracticeTrack;
+        const {language,area,exerciseIds,repairId}=onlinePracticeTrack;
+        const ids=[...exerciseIds,repairId];
         if(req.method==='GET'){
           const exercises=ids.map(id=>({id,...guidedPracticeResult({exercise:id,action:'open'})}));
           const attempts=accounts.onlinePractice(principal.id);
           const progress=Object.fromEntries(ids.map(id=>[id,guidedPracticeProgress(id,attempts)]));
-          return json(res,200,{language,area,exercises,attempts,progress});
+          return json(res,200,{language,area,exercises,attempts,progress,repairId});
         }
         if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
         const body=await bodyOf(req);
         if(!ids.includes(body.exercise))return json(res,400,{error:'请选择一项在线练习。'});
+        if(body.exercise===repairId){
+          const attempts=accounts.onlinePractice(principal.id);
+          if(!exerciseIds.every(id=>guidedPracticeProgress(id,attempts).passed)){
+            return json(res,409,{error:'请先通过三道在线小关。'});
+          }
+        }
         const attempt=guidedPracticeResult({...body,action:'run'});
         const attempts=accounts.onlinePractice(principal.id,attempt);
         return json(res,200,{attempt,attempts,progress:guidedPracticeProgress(attempt.exercise,attempts)});
@@ -955,7 +971,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       server.listen(Number(origin.port||443),origin.hostname,()=>console.log('DevLabs 内网试教 '+origin.origin));
     } else {
       if (!accountMode) await initialize();
-      const server=createServer({accountMode,publicRegistration}), port=Number(process.env.PORT || 4317);
+      const rustOrigin=process.env.DEVLABS_RUST_EXECUTOR_ORIGIN;
+      const rustVerifier=rustOrigin&&publicRegistration?remoteRustVerifier(rustOrigin):undefined;
+      const server=createServer({accountMode,publicRegistration,rustVerifier}), port=Number(process.env.PORT || 4317);
       server.listen(port,'127.0.0.1',()=>console.log(`DevLabs：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
     }
   }

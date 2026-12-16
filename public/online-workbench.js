@@ -7,33 +7,28 @@ function focusQuestion(question) {
   question.scrollIntoView({block:'start'});
 }
 
-export async function showOnlineWorkbench(root,principal,nextPractice) {
+export async function showOnlineWorkbench(root,principal,nextPractice,rustPi=false) {
   root.innerHTML=`<main class="account-page">
     <div class="intro"><div><h1>学生工作台</h1><p>${esc(principal.name)}，先按规则判断，再对照程序的实际输出。</p></div></div>
     <nav class="actions" aria-label="工作台导航">
+      ${rustPi?'<strong aria-current="page">JavaScript 关卡</strong><a class="button-link" href="/?view=rust-pi">Rust × Pi 学习路线</a>':''}
       <a href="/?account=1">我的账号</a>
-      <a href="#local-club-start">本机练习启动说明</a>
     </nav>
     <p>在线练习的作答记录会保存至你的账号。</p>
-    <section class="panel below-body" id="online-practice-finished" hidden>
-      <h2 tabindex="-1">在线小关已完成</h2>
-      <p>下一关是「修好社团报名工具」。在本机复现最后一个名额的错误，修改报名规则，再用最后一个名额和满员两种情景验证修复。</p>
-      <a href="#local-club-start">查看本机启动步骤</a>
-    </section>
     <div id="online-exercises"><p role="status">正在读取练习…</p></div>
-    <details class="panel below-body online-example">
-      <summary>本机练习启动说明</summary>
-      <div id="local-club-start" tabindex="-1">
-        <p>需要 Node.js 25.8 或以上及 Git。如果已下载 DevLabs，在项目目录运行 <code>npm start</code>。首次使用，请在终端运行下面三行。</p>
-        <pre><code>git clone https://github.com/glwang-g/dev-labs.git
-cd dev-labs
-npm start</code></pre>
-        <p>服务启动后，打开<a href="http://127.0.0.1:4317/">本机工作台</a>，在「社团报名项目」点「试一次：小林报名」。</p>
-      </div>
-    </details>
+    <footer>
+      <button type="button" class="local-help-trigger" id="local-club-start" popovertarget="online-local-help">本机使用说明</button>
+      <aside popover id="online-local-help" class="local-help" aria-labelledby="online-local-title">
+        <h2 id="online-local-title">本机使用</h2>
+        <p>在线练习在浏览器里完成。离线教学或调试项目时，可以在本机启动 DevLabs。</p>
+        <div class="actions local-help-actions">
+          <a href="https://github.com/glwang-g/dev-labs#启动" target="_blank" rel="noreferrer">查看启动文档</a>
+          <button type="button" popovertarget="online-local-help" popovertargetaction="hide">关闭</button>
+        </div>
+      </aside>
+    </footer>
   </main>`;
   const exercisesRoot=root.querySelector('#online-exercises');
-  const finish=root.querySelector('#online-practice-finished');
   async function request(body) {
     const response=await apiFetch('/api/online-practice',body?{
       method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)
@@ -43,24 +38,31 @@ npm start</code></pre>
     return result;
   }
   async function load() {
-    const {language,area,exercises,attempts,progress}=await request();
-    function showFinish(){
-      finish.hidden=!(exercises.length&&exercises.every(exercise=>progress[exercise.id].passed));
-    }
-    showFinish();
-    exercisesRoot.innerHTML=`<h2>${esc(language)} · ${esc(area)}</h2>`+exercises.map(exercise=>`<section class="panel below-body online-exercise">
+    const {language,area,exercises,attempts,progress,repairId}=await request();
+    const smallExercises=exercises.filter(exercise=>exercise.id!==repairId);
+    exercisesRoot.innerHTML=`<nav class="panel below-body" aria-labelledby="online-levels-title">
+      <h2 id="online-levels-title" tabindex="-1">${esc(language)} · ${esc(area)}选关</h2>
+      <div class="actions online-levels">${exercises.map(exercise=>`<button type="button" data-level="${esc(exercise.id)}">${esc(exercise.title)} <span></span></button>`).join('')}</div>
+      <p data-levels-finished hidden>所有在线关卡已通过。请选择一关回看作答。</p>
+    </nav>`+exercises.map(exercise=>{
+      const repair=exercise.id===repairId;
+      return `<section class="panel below-body online-exercise" hidden>
       <h2 tabindex="-1">${esc(exercise.title)}</h2><p>${esc(exercise.brief)}</p>
       <p><strong>知识点</strong> ${esc(exercise.concept)}</p>
-      <p><strong>通过条件</strong> 按规则答对下列全部情景。</p>
+      <p><strong>通过条件</strong> ${repair?'同一次修改通过全部三组测试。':'按规则答对下列全部情景。'}</p>
       ${exercise.exampleSource?`<details class="online-example">
-        <summary>查看示例代码</summary>
+        <summary>${repair?'查看待修复的原始代码':'查看示例代码'}</summary>
         <pre tabindex="0" aria-label="${esc(exercise.title)}的示例代码"><code>${esc(exercise.exampleSource)}</code></pre>
       </details>`:''}
       <form class="account-form" data-exercise="${esc(exercise.id)}">
+        ${repair?`<input type="hidden" name="caseId" value="${esc(exercise.cases[0].id)}">
+        <label>比较符号<select class="text-field" name="prediction" required><option value="">请选择</option>${exercise.options.map(option=>`<option value="${esc(option)}">${esc(option)}</option>`).join('')}</select></label>
+        <p><code>event.confirmed.length + 1 <span data-operator>&lt;</span> event.capacity</code></p>
+        <button class="primary">运行三组测试</button>`:`
         <label>选择情景<select class="text-field" name="caseId">${exercise.cases.map(item=>`<option value="${esc(item.id)}">${esc(item.label)}</option>`).join('')}</select></label>
         <label>按规则，结果应该是什么？${exercise.options?`<select class="text-field" name="prediction" required><option value="">请选择</option>${exercise.options.map(option=>`<option value="${esc(option)}">${esc(option)}</option>`).join('')}</select>`:
           '<input class="text-field" name="prediction" type="number" min="0" step="1" required>'}</label>
-        <button class="primary">运行示例，查看实际输出</button>
+        <button class="primary">运行示例，查看实际输出</button>`}
       </form>
       <div class="callout" data-result hidden><p role="status"></p></div>
       <div data-completion>
@@ -69,21 +71,71 @@ npm start</code></pre>
         <p data-takeaway hidden></p>
         <button type="button" data-next hidden></button>
       </div>
-    </section>`).join('');
+    </section>`;
+    }).join('');
+    const levelHeading=exercisesRoot.querySelector('#online-levels-title');
+    const levelButtons=exercisesRoot.querySelectorAll('[data-level]');
+    const sections=new Map();
+    let activeId=null;
+    const unlocked=id=>id!==repairId||smallExercises.every(exercise=>progress[exercise.id].passed);
+    const nextLevel=()=>exercises.find(exercise=>unlocked(exercise.id)&&!progress[exercise.id].passed);
+    function renderLevels(){
+      for(const button of levelButtons){
+        const id=button.dataset.level;
+        button.disabled=!unlocked(id);
+        button.setAttribute('aria-pressed',String(id===activeId));
+        button.querySelector('span').textContent=button.disabled?'· 待解锁':progress[id].passed?'· 已通过':'';
+      }
+      exercisesRoot.querySelector('[data-levels-finished]').hidden=Boolean(nextLevel());
+      for(const [id,section] of sections){
+        section.hidden=id!==activeId;
+        if(progress[id].passed)section.querySelector('[data-next]').textContent=nextLevel()?'进入下一关':'返回选关';
+      }
+    }
+    function openLevel(id, moveFocus=true){
+      activeId=id??null;
+      renderLevels();
+      if(moveFocus)focusQuestion(sections.get(activeId)?.querySelector('h2')??levelHeading);
+    }
+    for(const button of levelButtons)button.addEventListener('click',()=>openLevel(button.dataset.level));
     for(const exercise of exercises){
       const form=exercisesRoot.querySelector('[data-exercise="'+exercise.id+'"]');
       const block=form.closest('section');
+      sections.set(exercise.id,block);
+      const runButton=form.querySelector('button');
       const outcome=block.querySelector('[data-result]');
       const status=outcome.querySelector('[role=status]');
       const progressNote=block.querySelector('[data-progress]');
       const caseList=block.querySelector('[data-cases]');
       const takeaway=block.querySelector('[data-takeaway]');
       const nextButton=block.querySelector('[data-next]');
+      const repair=exercise.id===repairId;
+      const operator=form.querySelector('[data-operator]');
       let saved=attempts.filter(item=>item.exercise===exercise.id);
       let completion=progress[exercise.id];
+      function showNextStep(){
+        if(completion.passed){
+          nextButton.hidden=false;
+          nextButton.textContent=nextLevel()?'进入下一关':'返回选关';
+          return;
+        }
+        if(repair)return;
+        const remaining=completion.cases.find(item=>item.status!=='passed'&&item.id!==form.elements.caseId.value);
+        nextButton.hidden=!remaining;
+        nextButton.textContent='完成另一个情景';
+      }
+      nextButton.addEventListener('click',()=>{
+        if(completion.passed){openLevel(nextLevel()?.id);return;}
+        const remaining=completion.cases.find(item=>item.status!=='passed'&&item.id!==form.elements.caseId.value);
+        if(!remaining)return;
+        form.elements.caseId.value=remaining.id;
+        restore();
+        form.elements.prediction.focus();
+      });
       function showProgress(){
         const passedCount=completion.cases.filter(item=>item.status==='passed').length;
-        progressNote.textContent=completion.passed?'✓ 本题已通过':`已通过 ${passedCount}/${exercise.cases.length} 种情景`;
+        progressNote.textContent=completion.passed?'✓ 本题已通过':repair?'':'已通过 '+passedCount+'/'+exercise.cases.length+' 种情景';
+        caseList.hidden=repair;
         caseList.replaceChildren(...exercise.cases.map((scenario,index)=>{
           const item=document.createElement('li');
           const state=completion.cases[index].status;
@@ -92,23 +144,25 @@ npm start</code></pre>
         }));
         takeaway.hidden=!completion.passed;
         takeaway.textContent=completion.takeaway||'';
-        const remaining=completion.cases.find(item=>item.status!=='passed');
-        const nextHeading=block.nextElementSibling?.querySelector('h2');
-        const otherScenario=remaining&&remaining.id!==form.elements.caseId.value;
-        const nextStep=finish.hidden?nextHeading:finish.querySelector('h2');
-        nextButton.hidden=!(otherScenario||completion.passed&&nextStep);
-        nextButton.textContent=completion.passed?(finish.hidden?'继续下一题':'查看下一关'):'完成另一个情景';
-        nextButton.onclick=()=>{
-          if(completion.passed){focusQuestion(nextStep);return;}
-          form.elements.caseId.value=remaining.id;
-          restore();
-          form.elements.prediction.focus();
-        };
+        form.elements.prediction.disabled=completion.passed;
+        runButton.hidden=completion.passed;
+        showNextStep();
       }
       function show(record,fresh=false){
         showProgress();
         outcome.hidden=!record;
         if(!record)return;
+        if(repair){
+          outcome.classList.toggle('amber',!record.passed);
+          const verdict=document.createElement('strong');
+          verdict.textContent=record.passed?'✓ 三组测试全部通过':'× 修复还有测试未通过';
+          status.replaceChildren(verdict,document.createElement('br'),`测试使用的比较符号是 ${record.prediction}。`);
+          for(const check of record.checks){
+            const result=check.actual===check.expected?'通过':'失败';
+            status.append(document.createElement('br'),`${result} · ${check.label}，预期${check.expected}，实际${check.actual}。`);
+          }
+          return;
+        }
         const passed=record.prediction===record.expected;
         const programMatches=record.actual===record.expected;
         const lists=record.actualLists;
@@ -131,35 +185,40 @@ npm start</code></pre>
       function restore(){
         const record=saved.find(item=>item.scenario===form.elements.caseId.value);
         form.elements.prediction.value=record?.prediction??'';
+        if(operator)operator.textContent=form.elements.prediction.value||'<';
         show(record);
       }
+      const unfinishedScenario=completion.cases.find(item=>item.status!=='passed');
+      if(unfinishedScenario)form.elements.caseId.value=unfinishedScenario.id;
       restore();
+      if(operator)form.elements.prediction.addEventListener('change',()=>{
+        operator.textContent=form.elements.prediction.value||'<';
+        outcome.hidden=true;
+      });
       form.elements.caseId.addEventListener('change',restore);
       form.addEventListener('submit',async event=>{
         event.preventDefault();
+        if(completion.passed)return;
         const values=Object.fromEntries(new FormData(form));
-        const button=form.querySelector('button');
-        button.disabled=true;
+        runButton.disabled=true;
         try {
           const result=await request({exercise:exercise.id,caseId:values.caseId,
             prediction:exercise.options?values.prediction:Number(values.prediction)});
           saved=result.attempts.filter(item=>item.exercise===exercise.id);
           completion=result.progress;
           progress[exercise.id]=completion;
-          showFinish();
+          renderLevels();
           if(form.elements.caseId.value===values.caseId)show(result.attempt,true);
           else restore();
         } catch(error){
           outcome.hidden=false;
           outcome.classList.add('amber');
           status.textContent=error.message;
-        } finally {button.disabled=false;}
+        } finally {runButton.disabled=false;}
       });
     }
-    if(nextPractice&&exercises.some(item=>item.id===nextPractice)){
-      const heading=exercisesRoot.querySelector('[data-exercise="'+nextPractice+'"]').closest('section').querySelector('h2');
-      focusQuestion(heading);
-    }
+    const target=nextPractice&&progress[nextPractice]&&!progress[nextPractice].passed&&unlocked(nextPractice)?nextPractice:null;
+    openLevel(target??nextLevel()?.id,Boolean(target));
   }
   try {await load();}
   catch(error){
@@ -167,7 +226,7 @@ npm start</code></pre>
     const retry=document.createElement('button');
     retry.type='button';
     retry.textContent='重新加载练习';
-    retry.onclick=()=>showOnlineWorkbench(root,principal,nextPractice);
+    retry.onclick=()=>showOnlineWorkbench(root,principal,nextPractice,rustPi);
     exercisesRoot.append(retry);
   }
 }

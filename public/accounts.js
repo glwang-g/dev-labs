@@ -11,6 +11,7 @@ async function request(url, body) {
 
 const query = new URLSearchParams(location.search);
 const nextPractice = query.get('practice')==='cancel-counterexample'?'cancel-counterexample':null;
+const rustRequested = query.get('view')==='rust-pi';
 async function openWorkspace() {
   app.innerHTML = '<p class="loading" role="status">正在准备你的实验台…</p>';
   let session;
@@ -39,8 +40,22 @@ async function openWorkspace() {
 
   if(session.publicRegistration){
     if(principal?.role==='student'&&!query.has('account')){
+      if(session.rustPi&&rustRequested){
+        const {bindRustPi}=await import('./rust-pi.js');
+        app.innerHTML='<main class="account-page"><nav class="actions" aria-label="工作台导航"><a class="button-link" href="/">JavaScript 关卡</a><strong aria-current="page">Rust × Pi 学习路线</strong><a href="/?account=1">我的账号</a></nav><div id="rust-pi-root" aria-live="polite">正在打开 Rust 练习…</div></main>';
+        const key=name=>principal.id+':'+name;
+        const deviceStore={getItem:name=>localStorage.getItem(key(name)),
+          setItem:(name,value)=>localStorage.setItem(key(name),value),removeItem:name=>localStorage.removeItem(key(name))};
+        bindRustPi({deviceStore,remote:true,async post(url,body){
+          const response=await apiFetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+          const result=await response.json();
+          if(!response.ok)throw new Error(result.error);
+          return result;
+        }});
+        return;
+      }
       const {showOnlineWorkbench}=await import('./online-workbench.js');
-      await showOnlineWorkbench(app,principal,nextPractice);
+      await showOnlineWorkbench(app,principal,nextPractice,session.rustPi);
     }else render(session,principal,teacher,relationships);
     return;
   }
@@ -97,12 +112,13 @@ function render(session, principal, teacher, relationships) {
   const pending = relationships.filter(relation => relation.status === 'pending');
   const register = query.get('mode') === 'register';
   const adminLogin = query.get('mode') === 'admin';
-  const practice = session.publicRegistration&&!adminLogin?nextPractice:null;
-  const practiceSuffix = practice?'&amp;practice='+practice:'';
+  const rust = session.publicRegistration&&session.rustPi&&!adminLogin&&rustRequested;
+  const practice = session.publicRegistration&&!adminLogin&&!rust?nextPractice:null;
+  const lessonSuffix = rust?'&amp;view=rust-pi':practice?'&amp;practice='+practice:'';
   app.innerHTML = `<main class="account-page"><h1>${teacher?'我的学生':principal?.role==='student'?'我的账号':'进入 DevLabs'}</h1>
     <p id="account-error" role="alert"></p>
     ${!principal || principal.role==='guest' ? `<section class="panel below-body"><h2>${register?'注册学生账号':adminLogin?'管理员登录':'登录'}</h2>
-      ${practice?'<p>进入工作台后，继续练习「取消报名后，谁该递补？」。</p>':''}
+      ${rust?'<p>登录后进入 Rust × Pi 学习路线。</p>':practice?'<p>进入工作台后，继续练习「取消报名后，谁该递补？」。</p>':''}
       <form id="account-auth" class="account-form">
         ${register?'<label>显示名<input class="text-field" name="name" required maxlength="60" autocomplete="name"></label>':''}
         <label>邮箱<input class="text-field" name="email" type="email" required maxlength="254" autocomplete="email"></label>
@@ -110,7 +126,7 @@ function render(session, principal, teacher, relationships) {
         ${principal?.role==='guest'?'<p id="guest-preview" role="status">正在读取匿名练习…</p><label><input type="checkbox" disabled name="importGuest"> 迁移当前匿名练习至空白学生工作区</label>':''}
         <button class="primary">${register?'注册并登录':'登录'}</button>
       </form>
-      <div class="actions">${adminLogin?'':'<a href="/?account=1'+(register?'':'&amp;mode=register')+practiceSuffix+'">'+(register?'已有账号，去登录':'注册学生账号')+'</a>'}
+      <div class="actions">${adminLogin?'':'<a href="/?account=1'+(register?'':'&amp;mode=register')+lessonSuffix+'">'+(register?'已有账号，去登录':'注册学生账号')+'</a>'}
       ${session.publicRegistration?'':'<a href="/?account=1&device=1">试教设备预检</a>'}
       ${session.publicRegistration?'<a href="/workbench">返回免登录体验</a>':principal ? '<a href="/">继续匿名体验</a>' : '<button data-session="guest">匿名体验</button>'}</div>
       <p>${session.publicRegistration?'学生注册后可直接进入在线工作台。教师账号由试教组织者开通。':'匿名也可以练习。注册登录后可以选择导师。'}</p></section>`
@@ -166,7 +182,7 @@ function render(session, principal, teacher, relationships) {
     event.preventDefault();
     const {importGuest,...credentials}=Object.fromEntries(new FormData(event.currentTarget));
     perform('/api/session',{...credentials,importGuest:importGuest==='on',action:register?'register':'login'},
-      practice?'/?practice='+encodeURIComponent(practice):'/');
+      rust?'/?view=rust-pi':practice?'/?practice='+encodeURIComponent(practice):'/');
   });
   document.querySelector('#account-request')?.addEventListener('submit',event=>{
     event.preventDefault();

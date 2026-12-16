@@ -55,8 +55,12 @@
     .route-next { display: none; margin: 12px 0; padding: 14px; border-inline-start: 3px solid #397f68; background: #edf5ef; }
     #js-route:target .route-next { display: block; }
     .route-next .button { margin-top: 10px; }
-    .local-guide summary { color: #405955; cursor: pointer; }
     footer { border-top: 1px solid #d5dfd8; padding: 16px 0 24px; color: #405955; font-size: .85rem; }
+    .local-help-trigger { padding: 4px 0; border: 0; background: none; color: #405955; font: inherit; text-decoration: underline; cursor: pointer; }
+    footer .local-help-trigger { margin-inline-start: .75rem; }
+    .local-help { inset: auto 1rem 1rem auto; width: min(22rem, calc(100% - 2rem)); margin: 0; padding: 1rem; border: 1px solid #d5dfd8; border-radius: 12px; background: #fff; color: #223b37; box-shadow: 0 6px 24px #0002; }
+    .local-help h2, .local-help p { margin: 0 0 .65rem; }
+    .local-help-actions { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
     @media (max-width: 720px) {
       .wrap { width: calc(100% - 32px); }
       .hero, .route-grid { grid-template-columns: minmax(0, 1fr); }
@@ -197,20 +201,20 @@ console.log(total);</code></pre>
             <li>工程基础：为订单服务补上文件存储和 HTTP 接口，完成 Git 交付。</li>
           </ol>
         </div>
-        <div><h3>Rust × Pi 编程 Agent</h3><p>面向已有开发经验的学员，练习流式输出、工具循环和事件回放。</p></div>
+        <div><h3>Rust × Pi 编程 Agent</h3><p>面向已有开发经验的学员，练习流式输出、工具循环和事件回放。</p><p><a href="/pilot-access?view=rust-pi">打开 Rust × Pi 学习路线</a></p></div>
       </div>
     </section>
-    <details class="routes local-guide">
-      <summary>本机运行说明</summary>
-      <div id="local-start" tabindex="-1">
-        <p>先准备 Node.js 25.8 或以上及 Git。如果已下载 DevLabs，从项目目录运行 <code>npm start</code>。首次使用可在终端运行：</p>
-        <pre><code>git clone https://github.com/glwang-g/dev-labs.git
-cd dev-labs
-npm start</code></pre>
-        <p>服务启动后，在同一台电脑打开 <a href="http://127.0.0.1:4317/">本机工作台（127.0.0.1:4317）</a>。默认单学员模式无需登录。</p>
-      </div>
-    </details>
   </main>
-  <footer class="wrap">公开体验免登录。本站用匿名浏览器标识统计独立访问。</footer>
+  <footer class="wrap">公开体验免登录。本站用匿名浏览器标识统计独立访问。
+    <button type="button" class="local-help-trigger" id="local-start" popovertarget="preview-local-help">本机使用说明</button>
+    <aside popover id="preview-local-help" class="local-help" aria-labelledby="preview-local-title">
+      <h2 id="preview-local-title">本机使用</h2>
+      <p>在线练习在浏览器里完成。离线教学或调试项目时，可以在本机启动 DevLabs。</p>
+      <div class="local-help-actions">
+        <a href="https://github.com/glwang-g/dev-labs#启动" target="_blank" rel="noreferrer">查看启动文档</a>
+        <button type="button" class="local-help-trigger" popovertarget="preview-local-help" popovertargetaction="hide">关闭</button>
+      </div>
+    </aside>
+  </footer>
 </body>
 </html>

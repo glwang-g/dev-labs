@@ -49,11 +49,10 @@ test('public registration opens a bounded account workspace without granting exe
   assert.equal(registered.principal.role,'student');
   const old=registered.principal.id;
   await create(second,'two');
-  const {exercises,progress,language,area}=await first('online-practice');
-  assert.equal(exercises.length,3);
+  const {exercises,progress,language,area,repairId}=await first('online-practice');
   assert.equal(language,onlinePracticeTrack.language);
   assert.equal(area,onlinePracticeTrack.area);
-  assert.deepEqual(exercises.map(item=>item.id),onlinePracticeTrack.exerciseIds);
+  assert.deepEqual(exercises.map(item=>item.id),[...onlinePracticeTrack.exerciseIds,repairId]);
   assert.ok(exercises.every(item=>item.concept));
   assert.ok(Object.values(progress).every(item=>!item.passed&&item.cases.every(scenario=>scenario.status==='pending')));
   assert.equal(exercises.find(item=>item.id==='signup-capacity').exampleSource,club.signUp.toString());
@@ -92,6 +91,20 @@ test('public registration opens a bounded account workspace without granting exe
   assert.equal(correct.progress.passed,true);
   assert.ok(correct.progress.takeaway);
   assert.deepEqual((await first('online-practice')).progress['signup-capacity'],correct.progress);
+  const patch={exercise:repairId,caseId:'capacity-suite'};
+  await first('online-practice',{body:{...patch,prediction:'<='},status:409});
+  for(const [exercise,caseId,prediction] of [
+    ['cancel-counterexample','confirmed','递补'],['cancel-counterexample','absent','不递补'],
+    ['release-regression','once',12],['release-regression','twice',12]
+  ])await first('online-practice',{body:{exercise,caseId,prediction}});
+  await first('online-practice',{body:{...patch,prediction:'custom code'},status:400});
+  const rejectedRepair=await first('online-practice',{body:{...patch,prediction:'==='}});
+  assert.equal(rejectedRepair.progress.passed,false);
+  assert.deepEqual(rejectedRepair.attempt.checks.map(check=>check.actual===check.expected),[false,true,true]);
+  const verifiedRepair=await first('online-practice',{body:{...patch,prediction:'<='}});
+  assert.equal(verifiedRepair.progress.passed,true);
+  assert.ok(verifiedRepair.attempt.checks.every(check=>check.actual===check.expected));
+  assert.deepEqual((await first('online-practice')).progress[repairId],verifiedRepair.progress);
   const script=await fetch(base+'/online-workbench.js');
   assert.equal(script.status,200);
 

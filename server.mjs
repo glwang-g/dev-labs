@@ -67,6 +67,8 @@ import {handleGuidedPractice,guidedPracticeResult,guidedPracticeProgress} from '
 import {createCustomTasks,isTeacherTaskAction} from './lib/custom-tasks.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const previewRedirects = new Map([['/pilot-access','/'],['/pilot/','/pilot'],['/workbench/','/workbench']]);
+const previewFiles = new Map([['/workbench','index.html'],['/pilot','pilot.html'],['/preview.js','preview.js']]);
 const pilotBuild = createHash('sha256');
 for (const file of ['public/club-project.js','lib/club-project.mjs','lib/club-challenge.mjs','lib/curriculum.mjs','lib/guided-practice.mjs','public/guided-practice.js']) {
   pilotBuild.update(await fs.readFile(path.join(ROOT,file)));
@@ -726,8 +728,12 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
     const origins=trial?[trial.origin.origin]:hosts.map(host=>'http://'+host);
     if (!hosts.includes(req.headers.host)) return json(res, 403, { error: '请求地址与当前服务配置不匹配。' });
     if (req.headers.origin && !origins.includes(req.headers.origin)) return json(res, 403, { error: '来源不匹配' });
-    if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
     const url = new URL(req.url, origins[0]);
+    if (publicRegistration && url.pathname === '/preview-visit' && req.method === 'POST') {
+      res.writeHead(204, {'cache-control':'no-store'}).end();
+      return;
+    }
+    if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
     if (publicRegistration&&url.pathname.startsWith('/api/')&&
         !['/api/session','/api/guest-preview','/api/relationships','/api/online-practice','/api/admin/teachers'].includes(url.pathname)&&
         !(rustVerifier&&url.pathname==='/api/rust-pi')) {
@@ -737,6 +743,24 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
       return json(res,403,{error:'多设备试教仅开放社团项目和对应教师记录。'});
     }
     try {
+      if (publicRegistration && req.method === 'GET') {
+        const redirect = previewRedirects.get(url.pathname);
+        if (redirect) {
+          res.writeHead(url.pathname === '/pilot-access' ? 302 : 308, {location:redirect+url.search}).end();
+          return;
+        }
+        const previewFile = previewFiles.get(url.pathname);
+        if (previewFile) {
+          const script = previewFile === 'preview.js';
+          const content = await fs.readFile(path.join(ROOT,'preview',previewFile));
+          res.writeHead(200, {
+            'content-type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+            'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+          }).end(content);
+          return;
+        }
+      }
       const principal=accounts?.session(req);
       if(url.pathname==='/api/admin/teachers'){
         if(!principal)return json(res,401,{error:'请登录管理员账号。'});
@@ -968,13 +992,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const image=await verifyTrialImage(docker);
       const run=createTrialRunner({root:ROOT,command:docker,image});
       const server=createServer({accountMode,trial:{origin,tls,run}});
-      server.listen(Number(origin.port||443),origin.hostname,()=>console.log('DevLabs 内网试教 '+origin.origin));
+      server.listen(Number(origin.port||443),origin.hostname,()=>console.log('Knowvia 内网试教 '+origin.origin));
     } else {
       if (!accountMode) await initialize();
       const rustOrigin=process.env.DEVLABS_RUST_EXECUTOR_ORIGIN;
       const rustVerifier=rustOrigin&&publicRegistration?remoteRustVerifier(rustOrigin):undefined;
       const server=createServer({accountMode,publicRegistration,rustVerifier}), port=Number(process.env.PORT || 4317);
-      server.listen(port,'127.0.0.1',()=>console.log(`DevLabs：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
+      server.listen(port,'127.0.0.1',()=>console.log(`Knowvia：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
     }
   }
 }

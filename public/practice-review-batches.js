@@ -33,7 +33,7 @@ export function bindPracticeReviewBatches(section,{request,escape:esc,download,s
    const item=items[Number(button.dataset.reviewBatchItem)];
    button.onclick=()=>showDelivery(item.deliveryId,item.track,item.result?item.reviewId:null);
   }
-  detail.querySelector('[data-review-batch-export]').onclick=()=>download(batch,'devlabs-review-batch.json');
+  detail.querySelector('[data-review-batch-export]').onclick=()=>download(batch,'knowvia-review-batch.json');
   const next=detail.querySelector('[data-review-batch-next]');
   if(next)next.onclick=async()=>{
    if(running)return;

@@ -1,10 +1,10 @@
-# DevLabs 协作约定
+# Knowvia 协作约定
 
 @/Users/wangguanglei/.codex/RTK.md
 
 开始工作前阅读 README.md，区分产品目标、规划与已实现功能。
 
-- 产品名称为 DevLabs，目录与项目标识为 dev-labs。
+- 产品品牌为 Knowvia.学堂，当前方向为软件开发，目录与项目标识为 dev-labs。
 - 当前为零第三方依赖的 Node.js 本机单学员 MVP，前端是原生 HTML/CSS/JavaScript。不要因项目名推定采用 Spring Boot。
 - 以任务驱动、能力验证和 AI 辅助理解为核心；不把单次输出匹配、解释字数或模型检查当作掌握证明。
 - 完成规则按教学用途区分 direct/check/explain，由 public/completion-policy.js 共享策略、服务端独立执行；基础题不逐题强制解释，自动前进必须可取消，返回旧题不能重新触发自动跳转。

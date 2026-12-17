@@ -170,7 +170,7 @@ export function bindProjectEvidence({teacher}) {
       if (disposed||detail?.event.id!==id) return;
       const url=URL.createObjectURL(blob);
       const link=document.createElement('a');
-      link.href=url;link.download='devlabs-project-delivery.json';link.click();
+      link.href=url;link.download='knowvia-project-delivery.json';link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       status.textContent='交付包已下载。';
     } catch(error) {if (status.isConnected) status.textContent=error.message;}
@@ -200,11 +200,11 @@ export function bindProjectEvidence({teacher}) {
   }
   function download() {
     const rows=report.events.filter(event=>selection.has(event.id)).reverse();
-    const text=['# DevLabs 工程摘要','','| 顺序 | 项目 | 记录 | 结果 |','| --- | --- | --- | --- |',
+    const text=['# Knowvia 工程摘要','','| 顺序 | 项目 | 记录 | 结果 |','| --- | --- | --- | --- |',
       ...rows.map((event,index)=>`| ${index+1} | ${title(event.project)} | ${kinds[event.kind]} | ${results[event.result]} |`)].join('\n')+'\n';
     const url=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));
     const link=document.createElement('a');
-    link.href=url;link.download='devlabs-engineering-summary.md';link.click();
+    link.href=url;link.download='knowvia-engineering-summary.md';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   async function load() {

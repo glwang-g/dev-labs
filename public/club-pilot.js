@@ -72,7 +72,7 @@ function downloadSummary(current, learners) {
   }
   const url=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/markdown;charset=utf-8'}));
   const link=document.createElement('a');
-  link.href=url; link.download='devlabs-pilot-summary.md'; link.click();
+  link.href=url; link.download='knowvia-pilot-summary.md'; link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 

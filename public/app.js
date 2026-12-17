@@ -191,7 +191,7 @@ function layout(content) {
     ['project-evidence','evidence'].includes(x.id)&&!accountSession.trial):
     accountSession.trial?config.pages.filter(x=>['club','guide'].includes(x.id)):config.pages.filter(x=>!x.hidden);
   const page=config.pages.find(p=>p.id===view);
-  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark">d/</span>DevLabs <small>ALPHA</small></div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机学习 · JavaScript 与 Rust<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${workspace==="student"&&(view==="club"||view==="todo")?'<section id="student-resume" class="student-resume callout" aria-label="继续学习" hidden></section>':""}${content}<div class="footer-note">DevLabs α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
+  return `<div class="app-shell" data-workspace="${workspace}"><aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">k/</span>Knowvia.学堂</div><div class="side-caption">${config.title}</div><nav class="side-nav" aria-label="${config.title}导航">${pages.map(p=>`<button data-view="${p.id}" class="${view===p.id?'active':''}" ${view===p.id?'aria-current="page"':''}>${p.label}</button>`).join('')}</nav><div class="sidebar-bottom">${workspace==='teacher'?'观察，追问，帮助学生前进。':'理解，实践，然后证明。'}<a href="https://codemuseum.freexlib.com" target="_blank" rel="noreferrer">CodeMuseum ↗</a><a href="https://labs.freexlib.com" target="_blank" rel="noreferrer">xshow ↗</a><span>本机学习 · JavaScript 与 Rust<br>${workspace==='teacher'?'训练、考核与教师观察分别记录。':'AI 辅助，理解由你完成。'}</span></div></aside><main class="main"><header class="topbar"><div class="breadcrumb">${config.title} &nbsp; / &nbsp; <strong>${page?.title||''}</strong></div><div class="profile">${accountSession.enabled ? `<a href="/?account=1">${esc(accountSession.learnerName ? '学生：'+accountSession.learnerName : accountSession.principal.name || '匿名 · 登录/注册')}</a>` : `<div class="workspace-switch" role="group" aria-label="切换工作台">${[['student','学生'],['teacher','教师']].map(([id,label])=>`<button type="button" data-workspace-switch="${id}" aria-pressed="${workspace===id}" ${workspace===id?'class="selected"':''}>${label}</button>`).join('')}</div>`}<span class="local-profile"><span class="dot"></span> 本机体验</span></div></header><div class="content">${workspace==="student"&&accountSession.activePilot?`<p class="muted">当前试教场次 · ${esc(accountSession.activePilot.title)}</p>`:""}<div id="retest-todo">${view==="todo"?"":retestTodo(data?.state?.clubProject?.challenge?.retest)}</div>${workspace==="student"&&(view==="club"||view==="todo")?'<section id="student-resume" class="student-resume callout" aria-label="继续学习" hidden></section>':""}${content}<div class="footer-note">Knowvia α · 测试通过与能力掌握分别记录。独立性由现场变式与追问复核，本机记录不作为认证成绩。</div></div></main></div>`;
 }
 function rememberWorkspaceDraft() {
   if (!['pilot','review'].includes(view)) return;
@@ -596,7 +596,7 @@ function bindPracticeOverview(section,route) {
     try{
       const snapshot=await request('/api/practice-journey?export=1');
       if(!section.isConnected)return;
-      downloadPracticeJson(snapshot,'devlabs-practice-journey.json');
+      downloadPracticeJson(snapshot,'knowvia-practice-journey.json');
     }catch(error){if(section.isConnected)toast(error.message);}
   };
   refresh();
@@ -650,7 +650,7 @@ function bindPracticeDeliveries(section) {
             [comparison.left,comparison.right].map(key=>integrityLabels[key]).join(' · ');
         }catch(error){if(output.isConnected&&compare.value===selected)output.textContent=error.message;}
       };
-      detail.querySelector('[data-practice-delivery-export]').onclick=()=>downloadPracticeJson(report,'devlabs-order-delivery.json');
+      detail.querySelector('[data-practice-delivery-export]').onclick=()=>downloadPracticeJson(report,'knowvia-order-delivery.json');
       const reverify=detail.querySelector('[data-practice-reverify]');
       const pack=detail.querySelector('[data-practice-package]');
       if(pack)pack.onclick=async()=>{
@@ -660,7 +660,7 @@ function bindPracticeDeliveries(section) {
         try{
           const result=await get({delivery:id,package:'1'});
           if(!feedback.isConnected)return;
-          downloadPracticeJson(result,'devlabs-practice-delivery.json');
+          downloadPracticeJson(result,'knowvia-practice-delivery.json');
           feedback.textContent='便携交付包已生成。';
         }catch(error){if(feedback.isConnected)feedback.textContent=error.message;}
         finally{pack.disabled=false;}
@@ -884,7 +884,7 @@ function bind() {
         const objectUrl=URL.createObjectURL(await response.blob());
         const download=document.createElement('a');
         download.href=objectUrl;
-        download.download='devlabs-evidence.json';
+        download.download='knowvia-evidence.json';
         download.click();
         setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
       } catch(error) { toast(error.message); }

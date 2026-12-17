@@ -20,6 +20,20 @@ test('public registration opens a bounded account workspace without granting exe
     await fs.rm(dir,{recursive:true,force:true});
   });
   const base='http://127.0.0.1:'+server.address().port;
+  const preview=await fetch(base+'/workbench');
+  assert.equal(preview.status,200);
+  assert.match(await preview.text(),/id="sample"/);
+  const previewScript=await fetch(base+'/preview.js');
+  assert.equal(previewScript.status,200);
+  assert.match(previewScript.headers.get('content-type'),/javascript/);
+  assert.equal((await fetch(base+'/preview-visit',{method:'POST'})).status,204);
+  const pilot=await fetch(base+'/pilot');
+  assert.equal(pilot.status,200);
+  assert.match(await pilot.text(),/href="\/workbench"/);
+  const register=await fetch(base+'/pilot-access?account=1&mode=register',{redirect:'manual'});
+  assert.equal(register.status,302);
+  assert.equal(register.headers.get('location'),'/?account=1&mode=register');
+  assert.equal((await fetch(base+register.headers.get('location'))).status,200);
   function client(){
     let cookie='', id='';
     return async (route,{body,status=200,override}={})=>{

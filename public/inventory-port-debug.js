@@ -285,7 +285,7 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
     if (logsChoice) logsChoice.onchange=()=>{includeLogs=logsChoice.checked;};
     if (exportButton) exportButton.onclick=()=>execute(async()=>{
       const evidence=await send({action:'debug-export',runIds:[...selected],includeLogs});
-      download(evidence,'devlabs-inventory-debug.json');
+      download(evidence,'knowvia-inventory-debug.json');
     },'');
     root.querySelector('[data-coverage-run]')?.addEventListener('click',()=>execute(()=>
       runRequest({action:'coverage-run',caseId,version:caseVersion}),'反例验证已记录。'));
@@ -316,7 +316,7 @@ export function createInventoryPortDebug({post,runRequest,getContext,onState,onL
     };
     root.querySelector('[data-coverage-download]')?.addEventListener('click',()=>execute(async()=>{
       const evidence=await send({action:'coverage-export',runIds:[...coverageSelected]});
-      download(evidence,'devlabs-inventory-coverage.json');
+      download(evidence,'knowvia-inventory-coverage.json');
     },''));
   }
   async function execute(work,success) {

@@ -19,7 +19,7 @@ async function openWorkspace() {
     session = await request('/api/session');
   } catch (error) {
     app.innerHTML = `<main class="account-page">
-      <h1>暂时无法打开 DevLabs</h1><p role="alert">${esc(error.message)}</p>
+      <h1>暂时无法打开 Knowvia</h1><p role="alert">${esc(error.message)}</p>
       <button id="session-retry">重新连接</button>
     </main>`;
     app.querySelector('#session-retry').onclick = openWorkspace;
@@ -115,7 +115,7 @@ function render(session, principal, teacher, relationships) {
   const rust = session.publicRegistration&&session.rustPi&&!adminLogin&&rustRequested;
   const practice = session.publicRegistration&&!adminLogin&&!rust?nextPractice:null;
   const lessonSuffix = rust?'&amp;view=rust-pi':practice?'&amp;practice='+practice:'';
-  app.innerHTML = `<main class="account-page"><h1>${teacher?'我的学生':principal?.role==='student'?'我的账号':'进入 DevLabs'}</h1>
+  app.innerHTML = `<main class="account-page"><h1>${teacher?'我的学生':principal?.role==='student'?'我的账号':'进入 Knowvia'}</h1>
     <p id="account-error" role="alert"></p>
     ${!principal || principal.role==='guest' ? `<section class="panel below-body"><h2>${register?'注册学生账号':adminLogin?'管理员登录':'登录'}</h2>
       ${rust?'<p>登录后进入 Rust × Pi 学习路线。</p>':practice?'<p>进入工作台后，继续练习「取消报名后，谁该递补？」。</p>':''}

@@ -43,7 +43,7 @@ try {
   } else if (destination&&action==='restore'&&(!flags.length||flags.length===1&&flags[0]==='--json')) {
     const result=await restoreWorkspace(from,path.resolve(destination),{command,report:flags.length>0});
     if (flags.length) json(result);
-    else console.log('恢复完成。可用新目录启动 DevLabs。');
+    else console.log('恢复完成。可用新目录启动 Knowvia。');
   } else if (destination&&!flags.length&&action==='backup') {
     let practices;
     await copyWorkspace(from,path.resolve(destination),async target=>{

@@ -85,7 +85,7 @@ export function bindPracticeCapabilities(section,{request,escape:esc,download,op
  }
  stage.onchange=render;
  filter.onchange=render;
- exportButton.onclick=()=>{if(report)download(report,'devlabs-engineering-capabilities.json');};
+ exportButton.onclick=()=>{if(report)download(report,'knowvia-engineering-capabilities.json');};
  refresh();
  return refresh;
 }

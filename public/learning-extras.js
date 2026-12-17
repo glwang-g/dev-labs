@@ -15,7 +15,7 @@ function starterComparison(item) {
 }
 
 export function guideMarkup(workspace) {
-  return heading('第一次使用 DevLabs')+`<section class="panel below-body club-body">
+  return heading('第一次使用 Knowvia')+`<section class="panel below-body club-body">
     ${workspace==='teacher'?`<h2>准备并开始试教</h2>
       <div class="actions">${button('club-pilot','打开试教开场检查')} ${button('followups','查看跟进队列')}${session.trial?'':button('custom-teacher','自编题与共备')}</div>`:
       `<h2>先跑一次报名</h2><p>看看只剩一个名额时小林应进入哪张名单。先做预测，再点「试一次：小林报名」看实际结果。</p>
@@ -93,7 +93,7 @@ export function bindExtra(view,{onNavigate,deviceStore}={}) {
       <p role="status" data-extra-status></p></section>
       ${session.trial?'':`<section class="panel below-body club-body">
         <h2>跨栈练习环境</h2>
-        <p>检查运行 DevLabs 服务的电脑是否可以启动 Python。</p>
+        <p>检查运行 Knowvia 服务的电脑是否可以启动 Python。</p>
         <button id="device-python">检查 Python</button><p id="device-python-status" role="status"></p>
       </section>`}`);
     if(disposed)return;
@@ -265,7 +265,7 @@ export function bindExtra(view,{onNavigate,deviceStore}={}) {
       const values=new FormData(form).getAll('project');
       if (remember) savePreference('devlabs-portfolio-selection',values);
       selected=items.filter(item=>values.includes(item.id));
-      markdown='# DevLabs 作品\n\n'+selected.map(item=>`## ${item.title}\n\n${item.track} · ${kinds[item.kind]}\n\n${item.problem}\n\n${item.change}\n\n${item.verification}\n\n提交：${item.commit}`).join('\n\n');
+      markdown='# Knowvia 作品\n\n'+selected.map(item=>`## ${item.title}\n\n${item.track} · ${kinds[item.kind]}\n\n${item.problem}\n\n${item.change}\n\n${item.verification}\n\n提交：${item.commit}`).join('\n\n');
       root.querySelector('#portfolio-preview').innerHTML=selected.map(item=>`<article><h2>${escape(item.title)}</h2>
         <p>${escape(item.track)} · ${kinds[item.kind]}</p><p>${escape(item.problem)}</p><p>${escape(item.change)}</p>
         <p>${escape(item.verification)}</p><code>${escape(item.commit)}</code></article>`).join('');
@@ -297,7 +297,7 @@ export function bindExtra(view,{onNavigate,deviceStore}={}) {
       event.preventDefault();
       if(!selected.length)return;
       const url=URL.createObjectURL(new Blob([markdown],{type:'text/markdown;charset=utf-8'}));
-      const link=document.createElement('a');link.href=url;link.download='devlabs-portfolio.md';link.click();
+      const link=document.createElement('a');link.href=url;link.download='knowvia-portfolio.md';link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
     preview();

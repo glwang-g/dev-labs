@@ -50,6 +50,6 @@ export async function downloadProjectProgress() {
   const report=await readProjectProgress();
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)+'\n'],{type:'application/json'}));
   const link=document.createElement('a');
-  link.href=url;link.download='devlabs-engineering-progress.json';link.click();
+  link.href=url;link.download='knowvia-engineering-progress.json';link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }

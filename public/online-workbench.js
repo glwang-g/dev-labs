@@ -20,7 +20,7 @@ export async function showOnlineWorkbench(root,principal,nextPractice,rustPi=fal
       <button type="button" class="local-help-trigger" id="local-club-start" popovertarget="online-local-help">本机使用说明</button>
       <aside popover id="online-local-help" class="local-help" aria-labelledby="online-local-title">
         <h2 id="online-local-title">本机使用</h2>
-        <p>在线练习在浏览器里完成。离线教学或调试项目时，可以在本机启动 DevLabs。</p>
+        <p>在线练习在浏览器里完成。离线教学或调试项目时，可以在本机启动 Knowvia。</p>
         <div class="actions local-help-actions">
           <a href="https://github.com/glwang-g/dev-labs#启动" target="_blank" rel="noreferrer">查看启动文档</a>
           <button type="button" popovertarget="online-local-help" popovertargetaction="hide">关闭</button>

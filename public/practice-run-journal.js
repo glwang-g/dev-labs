@@ -150,14 +150,14 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
     ${changes.length?`<ul>${changes.map(change=>`<li><code>${esc(change.rule)}</code> · ${esc(differenceLabels[change.change])}</li>`).join('')}</ul>`:'<p>所选记录没有可对照的检查明细。</p>'}
     <h4>运行环境</h4><ul>${environmentChanges.map(change=>`<li>${esc(practiceEnvironmentChangeText(change))}</li>`).join('')}</ul>
     <button data-run-compare-export>下载对照 JSON</button>`;
-   detail.querySelector('[data-run-compare-export]').onclick=()=>download(result,'devlabs-engineering-run-comparison.json');
+   detail.querySelector('[data-run-compare-export]').onclick=()=>download(result,'knowvia-engineering-run-comparison.json');
   }catch(error){if(section.isConnected&&version===detailVersion)detail.textContent=error.message;}
  };
 
  exportButton.onclick=async()=>{
   try{
    const result=await get([...selected.keys()].map(id=>['export',id]));
-   if(section.isConnected)download(result,'devlabs-engineering-runs.json');
+   if(section.isConnected)download(result,'knowvia-engineering-runs.json');
   }catch(error){if(section.isConnected)status.textContent=error.message;}
  };
 
@@ -200,7 +200,7 @@ export function bindPracticeRunJournal(section,{request,escape:esc,download,open
     <button data-run-integrity-export>下载档案完整性摘要</button></details>`:'';
    const integrityExport=integrity.querySelector('[data-run-integrity-export]');
    if(integrityExport)integrityExport.onclick=()=>download({format:'devlabs-engineering-receipt-integrity-1',issues,
-    unavailable:result.unavailable},'devlabs-engineering-receipt-integrity.json');
+    unavailable:result.unavailable},'knowvia-engineering-receipt-integrity.json');
    renderList();
   }catch(error){if(section.isConnected&&version===searchVersion)status.textContent=error.message;}
   finally{if(version===searchVersion)more.disabled=false;}

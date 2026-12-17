@@ -1,5 +1,6 @@
 import {createRustPi,rustPiEvidence,rustPiResume} from './lib/rust-pi.mjs';
 import {remoteRustVerifier} from './lib/rust-pi-remote.mjs';
+import {createCourseStudio} from './lib/course-studio.mjs';
 import {createAccounts} from './lib/accounts.mjs';
 import {importGuestWorkspace,workspaceContents} from './lib/workspace-copy.mjs';
 import {randomUUID} from 'node:crypto';
@@ -663,7 +664,7 @@ async function handle(req, res, url, principal) {
         } finally { busy = false; }
       }
       if (req.method !== 'GET') return json(res, 405, { error: '不支持的方法' });
-      const staticFiles = { '/rust-pi.js':'rust-pi.js', '/': 'index.html', '/app.js': 'app.js', '/student-resume.js':'student-resume.js', '/accounts.js':'accounts.js', '/online-workbench.js':'online-workbench.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-review-batches.js':'practice-review-batches.js', '/practice-capabilities.js':'practice-capabilities.js', '/practice-route.js':'practice-route.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
+      const staticFiles = { '/course-studio.js':'course-studio.js', '/rust-pi.js':'rust-pi.js', '/': 'index.html', '/app.js': 'app.js', '/student-resume.js':'student-resume.js', '/accounts.js':'accounts.js', '/online-workbench.js':'online-workbench.js', '/account-api.js':'account-api.js', '/club-project.js': 'club-project.js', '/club-pilot.js': 'club-pilot.js', '/pending-request.js':'pending-request.js', '/inventory-transfer.js':'inventory-transfer.js', '/inventory-port.js':'inventory-port.js', '/project-progress.js':'project-progress.js', '/practice-run-journal.js':'practice-run-journal.js', '/practice-review-batches.js':'practice-review-batches.js', '/practice-capabilities.js':'practice-capabilities.js', '/practice-route.js':'practice-route.js', '/project-evidence.js':'project-evidence.js', '/route-journal.js':'route-journal.js', '/inventory-port-debug.js':'inventory-port-debug.js', '/inventory-retest.js':'inventory-retest.js', '/inventory-delivery-review.js':'inventory-delivery-review.js', '/line-review.js':'line-review.js', '/learning-extras.js':'learning-extras.js', '/guided-practice.js':'guided-practice.js', '/custom-tasks.js':'custom-tasks.js', '/learning-flow.js': 'learning-flow.js', '/completion-policy.js': 'completion-policy.js', '/journey.js': 'journey.js', '/lesson-world.js':'lesson-world.js', '/order-world.js':'order-world.js', '/learning-machine.js':'learning-machine.js', '/experiment.js':'experiment.js', '/task-reference.js':'task-reference.js', '/code-editor.js':'code-editor.js', '/run-feedback.js':'run-feedback.js', '/debug-workbench.js':'debug-workbench.js', '/labs.js':'labs.js', '/teaching.js':'teaching.js', '/workspaces.js':'workspaces.js', '/route.js':'route.js', '/route-exam-draft.js':'route-exam-draft.js', '/unit.js':'unit.js', '/style.css': 'style.css' };
       const file = staticFiles[url.pathname]; if (!file) return json(res, 404, { error: '页面不存在' });
       const content = await fs.readFile(path.join(ROOT, 'public', file));
       res.writeHead(200, { 'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" }); res.end(content);
@@ -695,6 +696,7 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
   if (trial&&!accountMode) throw new Error('多设备试教需要账号模式。');
   if(publicRegistration&&(!accountMode||trial))throw new Error('公网注册需要独立的账号模式。');
   const accounts = accountMode ? createAccounts(path.join(BASE,'accounts.sqlite')) : null;
+  const courseStudio = publicRegistration && rustVerifier && createCourseStudio(BASE,rustVerifier,accounts.active);
   const workspaces = new Map();
   async function activePilotFor(principal,links=accounts?.list(principal)) {
     if (principal?.role!=='student') return null;
@@ -736,7 +738,7 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
     if (req.method === 'POST' && !req.headers['content-type']?.startsWith('application/json')) return json(res, 415, { error: '需要 JSON 请求' });
     if (publicRegistration&&url.pathname.startsWith('/api/')&&
         !['/api/session','/api/guest-preview','/api/relationships','/api/online-practice','/api/admin/teachers'].includes(url.pathname)&&
-        !(rustVerifier&&url.pathname==='/api/rust-pi')) {
+        !(rustVerifier&&url.pathname==='/api/rust-pi')&&!(courseStudio&&url.pathname==='/api/course-studio')) {
       return json(res,403,{error:'这个操作需要在本机工作台完成。'});
     }
     if (trial&&url.pathname.startsWith('/api/')&&!trialApis.has(url.pathname)) {
@@ -785,7 +787,7 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
       if (url.pathname==='/api/session' && req.method==='GET') {
         const links=accounts?.list(principal);
         const joined=await activePilotFor(principal,links);
-        return json(res,200,{enabled:accountMode, trial:Boolean(trial), publicRegistration, rustPi:Boolean(rustVerifier), principal:principal||null,...links,
+        return json(res,200,{enabled:accountMode, trial:Boolean(trial), publicRegistration, rustPi:Boolean(rustVerifier),courseStudio:Boolean(courseStudio), principal:principal||null,...links,
           ...(joined?{activePilot:{title:joined.title,startedAt:joined.startedAt}}:{})});
       }
       if (url.pathname==='/api/device-check'&&req.method==='GET') {
@@ -911,6 +913,12 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
         return json(res,200,accounts.list(principal));
       }
       if(publicRegistration){
+        if(courseStudio&&url.pathname==='/api/course-studio'){
+          if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
+          const learners=principal.role==='teacher'?accounts.list(principal).relationships.filter(item=>item.status==='active')
+            .map(item=>({id:item.student,name:item.studentName})):[];
+          return json(res,200,await courseStudio(principal,await bodyOf(req),learners));
+        }
         if(rustVerifier&&url.pathname==='/api/rust-pi'){
           if(principal.role!=='student')return json(res,403,{error:'Rust 练习仅向学生账号开放。'});
           if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});

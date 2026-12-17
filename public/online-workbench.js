@@ -12,6 +12,7 @@ export async function showOnlineWorkbench(root,principal,nextPractice,rustPi=fal
     <div class="intro"><div><h1>学生工作台</h1><p>${esc(principal.name)}，先按规则判断，再对照程序的实际输出。</p></div></div>
     <nav class="actions" aria-label="工作台导航">
       ${rustPi?'<strong aria-current="page">JavaScript 关卡</strong><a class="button-link" href="/?view=rust-pi">Rust × Pi 学习路线</a>':''}
+      ${rustPi?'<a href="/?view=courses">我的课程</a>':''}
       <a href="/?account=1">我的账号</a>
     </nav>
     <p>在线练习的作答记录会保存至你的账号。</p>

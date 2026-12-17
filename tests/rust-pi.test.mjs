@@ -59,7 +59,8 @@ test('Rust Pi preserves drafts, rejects stale edits and separates independent va
  let now=Date.now(),state={};
  let handle=createRustPi(directory,()=>now);
  const open=lab=>handle(state,{action:'open',lab});
- const run=(d,code)=>handle(state,{action:'run',lab:d.lesson.id,version:d.version,code,prediction:'先追踪调用 ID 和返回值，再检查下一次请求。'});
+ const run=(d,code,prediction=d.lesson.id==='loop'?'user-call':'先追踪调用 ID 和返回值，再检查下一次请求。')=>
+   handle(state,{action:'run',lab:d.lesson.id,version:d.version,code,prediction});
  await assert.rejects(open('batch'),/先通过/);
  for(const lab of ['loop','batch','replay','stream','tail','retest']){
    if(lab==='retest'){await assert.rejects(open(lab),/尚未开放/);now+=7*86400000;}
@@ -85,10 +86,32 @@ test('Rust Pi preserves drafts, rejects stale edits and separates independent va
    const wrong=await run(lesson,lesson.source);
    assert.equal(wrong.last.outcome,'failed',lab+': '+wrong.last.output);
    assert.match(wrong.last.output,/test result: FAILED/);
-   const right=await run(wrong,solve(lab,lesson.source));
+   const solution=solve(lab,lesson.source);
+   let previous=wrong;
+   if(lab==='loop'){
+     assert.equal(lesson.lesson.predictionAnswer,undefined);
+     assert.equal(wrong.last.predictionStatus,'correct');
+     await assert.rejects(run(wrong,lesson.source,'原先未评分的预测草稿'),/请选择/);
+     previous=await run(wrong,solution,'user-call-result');
+     assert.equal(previous.last.outcome,'passed');
+     assert.equal(previous.last.predictionStatus,'incorrect');
+     assert.equal(previous.catalog.find(x=>x.id===lab).passed,false);
+     await assert.rejects(open('batch'),/先通过/);
+     previous=await handle(state,{action:'save',lab,version:previous.version,code:previous.source,prediction:'user-call'});
+     assert.equal(previous.last.current,true);
+     assert.equal(previous.last.predictionCurrent,false);
+     const attemptsBeforeCheck=previous.attempts;
+     previous=await handle(state,{action:'check-prediction',lab,version:previous.version});
+     assert.equal(previous.predictionCheck,'correct');
+     assert.deepEqual(previous.attempts,attemptsBeforeCheck);
+     assert.equal(previous.last.predictionStatus,'incorrect');
+     assert.equal((await open(lab)).predictionCheck,'correct');
+   }
+   const right=await run(previous,solution);
    assert.equal(right.last.outcome,'passed',lab+': '+right.last.output);
+   if(lab==='loop')assert.equal(right.last.predictionStatus,'correct');
    assert.ok(right.catalog.find(x=>x.id===lab).passed);
  }
- assert.equal(rustPiEvidence(state).length,12);
+ assert.equal(rustPiEvidence(state).length,13);
  assert.equal(rustPiEvidence(state).filter(x=>x.kind==='独立考核').length,2);
 });

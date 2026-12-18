@@ -247,3 +247,5 @@
 .course-steps li h2 { font-size:1rem; margin:0 0 .6rem; }
 .course-steps li label { margin-bottom:.65rem; }
 .course-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+.course-question-options { display:grid; gap:.75rem; }
+.course-choice { display:grid; gap:.5rem; min-width:0; border:1px solid var(--line); border-radius:8px; padding:.75rem; }

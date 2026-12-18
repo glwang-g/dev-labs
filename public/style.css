@@ -249,3 +249,5 @@
 .course-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 .course-question-options { display:grid; gap:.75rem; }
 .course-choice { display:grid; gap:.5rem; min-width:0; border:1px solid var(--line); border-radius:8px; padding:.75rem; }
+.course-question-example { padding:.75rem; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.course-question-example summary { cursor:pointer; font-weight:600; }

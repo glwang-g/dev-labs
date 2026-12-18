@@ -5,6 +5,29 @@ const kindNames={read:'阅读',predict:'预测',code:'代码验收'};
 const outcomes={passed:'代码验收通过',failed:'代码验收未通过',unavailable:'远端验收暂不可用',interrupted:'验收中断'};
 const example=source=>`<details><summary>查看修复前的示例</summary><pre class="pi-log">${esc(source)}</pre></details>`;
 const option=(id,label)=>`<option value="${esc(id)}">${esc(label)}</option>`;
+const questionExample=`<details class="course-question-example">
+  <summary>查看填题样例</summary>
+  <p><strong>题目名称</strong>　结果明明在历史里，为什么查不到？</p>
+  <p><strong>知识点</strong>　用调用 ID 匹配工具调用和工具结果。</p>
+  <p><strong>程序片段</strong></p>
+  <pre class="pi-log"><code>fn main() {
+    let history = [
+        ("Call", "read-7", ""),
+        ("Result", "read-8", "笔记内容"),
+    ];
+    let result = history.iter()
+        .find(|message| message.0 == "Result" &amp;&amp; message.1 == "read-7")
+        .map(|message| message.2);
+    println!("{result:?}");
+}</code></pre>
+  <p><strong>题干</strong>　运行后会打印什么？</p>
+  <ol>
+    <li><code>Some("笔记内容")</code>。选错时的反馈：这条结果的 ID 是 <code>read-8</code>。代码正在找哪个 ID？</li>
+    <li><code>None</code>（正确答案）</li>
+    <li><code>Some("")</code>。选错时的反馈：空字符串在 <code>Call</code> 那条记录里。它符合消息类型的条件吗？</li>
+  </ol>
+  <p><strong>答对后的解析</strong>　两条消息都无法同时满足类型和 ID 条件，所以打印 <code>None</code>。把第二条的 ID 改成 <code>read-7</code>，才会找到笔记内容。</p>
+</details>`;
 
 async function request(action,fields={}) {
   const response=await apiFetch('/api/course-studio',{method:'POST',headers:{'content-type':'application/json'},
@@ -71,6 +94,7 @@ function showTeacher(content,initial,perform,status) {
     content.innerHTML=`<section class="panel below-body"><h2 tabindex="-1">程序预测题编辑器</h2>
       <form><fieldset class="course-fieldset">
         <div class="actions"><button type="button" data-back>返回课程编排</button></div>
+        ${questionExample}
         <label>题库<select class="text-field" data-question-picker><option value="">新建题目</option>
           ${model.questions.map(question=>option(question.id,question.fields.title)).join('')}</select></label>
         <label>题目名称<input class="text-field" name="title" value="${esc(fields.title)}" maxlength="100" required></label>

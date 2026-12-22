@@ -1,7 +1,7 @@
 import {apiFetch} from './account-api.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
-const kindNames={read:'阅读',predict:'预测',code:'代码验收'};
+const kindNames={read:'阅读',predict:'预测',code:'代码验收',manual:'动手验收'};
 const outcomes={passed:'代码验收通过',failed:'代码验收未通过',unavailable:'远端验收暂不可用',interrupted:'验收中断'};
 const example=source=>`<details><summary>查看修复前的示例</summary><pre class="pi-log">${esc(source)}</pre></details>`;
 const option=(id,label)=>`<option value="${esc(id)}">${esc(label)}</option>`;
@@ -45,7 +45,7 @@ function codeResultMarkup(result) {
     ${result.compilerOutput?`<details><summary>查看编译诊断</summary><pre class="pi-log">${esc(result.compilerOutput)}</pre></details>`:''}`;
 }
 
-function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief) {
+function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief,submission) {
   const prompt=question?.prompt||catalog.question;
   const choices=question?.choices||catalog.choices;
   return `<h2 tabindex="-1">${esc(step.title)}</h2>${step.text?`<p class="course-note">${esc(step.text)}</p>`:''}${
@@ -53,6 +53,10 @@ function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief) {
     step.kind==='predict'?`${question?`<pre class="pi-log">${esc(question.snippet)}</pre>`:example(catalog.starter)}
       <label>${esc(prompt)}<select class="text-field" name="answer" required>
       <option value="">请选择一个答案</option>${choices.map(choice=>option(choice.id,choice.label)).join('')}</select></label>`:
+    step.kind==='manual'?`<p class="course-note">验收规则：${esc(step.criteria)}</p>
+      ${submission?.feedback?`<p class="course-note">教师意见：${esc(submission.feedback)}</p>`:''}
+      <label>作品或结果<textarea class="text-field" name="response" rows="8" maxlength="12000" required
+        ${submission?.status==='pending'?'readonly':''}>${esc(submission?.response)}</textarea></label>`:
     `<p>${esc(codeBrief)}</p><label>src/lib.rs<textarea class="text-field" name="code" rows="16" spellcheck="false"
       autocapitalize="off" autocomplete="off">${esc(code??catalog.starter)}</textarea></label>`}`;
 }
@@ -132,8 +136,16 @@ function showPrep(content,state,checks,perform,status,back,adopt) {
         <p class="muted">建议验收　${esc(task.acceptance)}</p>
         ${check?`<details><summary>核对规则 · ${esc(check.title)}</summary><p>${esc(check.brief)}</p></details>`: ''}</div>`;
     }).join('')}
-    <div class="course-prep-selection" role="group" aria-label="要加入草稿的环节">${prepRoles.map(([role,label])=>
-      `<label class="course-checkbox"><input type="checkbox" name="role" value="${role}" ${selected.includes(role)?'checked':''}>${label}</label>`).join('')}</div>
+    <div role="group" aria-label="要加入草稿的环节">${prepRoles.map(([role,label])=>{
+      const kind=state.stepKinds[candidate.id]?.[role]||'';
+      return `<div class="course-prep-selection">
+        <label class="course-checkbox"><input type="checkbox" name="role" value="${role}" ${selected.includes(role)?'checked':''}>${label}</label>
+        <label>${label}的步骤类型<select class="text-field" name="kind-${role}" ${selected.includes(role)?'required':'disabled'}>
+          <option value="">请选择步骤类型</option>
+          <option value="read" ${kind==='read'?'selected':''}>阅读</option>
+          <option value="manual" ${kind==='manual'?'selected':''}>动手验收</option>
+        </select></label></div>`;
+    }).join('')}</div>
     <div class="actions"><button type="submit" class="primary">加入课程草稿</button></div>
     </fieldset>`:'';
   const candidateContent=candidate?`${viewingFavorites?'':'<div class="actions"><button type="button" data-prep-next>生成下一屏</button></div>'}
@@ -244,7 +256,16 @@ function showPrep(content,state,checks,perform,status,back,adopt) {
     state.activeRoles[candidate.id]=role;
     redraw('#prep-role-tab-'+role);
   });
-  card.onchange=()=>{state.selections[candidate.id]=new FormData(card).getAll('role');};
+  card.onchange=()=>{
+    const roles=new FormData(card).getAll('role');
+    state.selections[candidate.id]=roles;
+    state.stepKinds[candidate.id]=Object.fromEntries(prepRoles.map(([role])=>{
+      const select=card.elements.namedItem('kind-'+role);
+      select.disabled=!roles.includes(role);
+      select.required=!select.disabled;
+      return [role,select.value];
+    }));
+  };
   card.querySelector('[data-prep-favorite]').onclick=()=>{
     run(async()=>{
       state.model=await request('prep-favorite',{id:candidate.id,favorite:!favorite});
@@ -254,9 +275,13 @@ function showPrep(content,state,checks,perform,status,back,adopt) {
   };
   card.onsubmit=event=>{
     event.preventDefault();
-    const roles=new FormData(card).getAll('role');
+    if(state.busy)return;
+    const values=new FormData(card);
+    const roles=values.getAll('role');
     if(!roles.length){status('请至少选择一个环节。');return;}
-    adopt(candidate,roles);
+    const steps=roles.map(role=>({role,kind:values.get('kind-'+role)}));
+    if(steps.some(({kind})=>!['read','manual'].includes(kind))){status('请为每个勾选的环节选择步骤类型。');return;}
+    adopt(candidate,steps);
   };
 }
 
@@ -266,13 +291,14 @@ function showTeacher(content,initial,perform,status) {
   let editingQuestion=false, questionId='';
   let editingPrep=false;
   const prep={input:{concept:plan.steps.find(step=>step.concept)?.concept||''},model:null,tab:'input',
-    candidateIds:{},activeRoles:{},selections:{},busy:false};
+    candidateIds:{},activeRoles:{},selections:{},stepKinds:{},busy:false};
   function readForm() {
     const form=content.querySelector('[data-course-draft]');
     if(!form || !editing)return;
     const values=new FormData(form);
     plan={title:values.get('title'),questionId:values.get('questionId')||'',steps:plan.steps.map((step,index)=>({...step,
       title:values.get('title'+index),text:values.get('text'+index),example:values.has('example'+index),
+      ...(step.kind==='manual'&&{criteria:values.get('criteria'+index)}),
       ...(step.kind==='code'&&{checkId:values.get('check'+index),concept:values.get('concept'+index),starter:values.get('starter'+index)})}))};
   }
   const checkFor = step=>model.codeChecks.find(check=>check.id===(step.checkId||'loop'));
@@ -379,17 +405,15 @@ function showTeacher(content,initial,perform,status) {
   function draw() {
     const {catalog,learners,progress,versions}=model;
     if(editingPrep){
-      showPrep(content,prep,model.codeChecks,perform,status,()=>{editingPrep=false;status('');draw();},(candidate,roles)=>{
-        if(plan.steps.length+roles.length>8){status('课程最多八步。请减少选中的环节，或先调整课程草稿。');return;}
-        plan.steps.push(...roles.map(role=>{
+      showPrep(content,prep,model.codeChecks,perform,status,()=>{editingPrep=false;status('');draw();},(candidate,steps)=>{
+        if(plan.steps.length+steps.length>8){status('课程最多八步。请减少选中的环节，或先调整课程草稿。');return;}
+        plan.steps.push(...steps.map(({role,kind})=>{
           const task=candidate[role];
-          if(!task.checkId)return {kind:'read',title:task.title,text:task.instructions+'\n\n建议验收\n'+task.acceptance};
-          return {kind:'code',title:task.title,text:task.instructions,concept:candidate.concept,checkId:task.checkId,
-            origin:{id:candidate.id,role,acceptance:task.acceptance,needsReview:candidate.needsReview}};
+          return {kind,title:task.title,text:task.instructions,...(kind==='manual'&&{criteria:task.acceptance})};
         }));
         editingPrep=false;
         draw();
-        status('已加入课程草稿。未绑定规则的环节以阅读步骤加入，题面和建议验收可继续编辑。');
+        status('已加入课程草稿。动手步骤的验收规则可直接编辑。');
       });
       return;
     }
@@ -425,7 +449,8 @@ function showTeacher(content,initial,perform,status) {
           <option value="">Rust 首课模板题</option>${model.questions.map(item=>option(item.id,item.fields.title)).join('')}</select></label>
           <details><summary>查看题目和答案</summary><p>${esc(question?.prompt||catalog.question)}</p>
           <p>标准答案为 <strong>${esc(predictionAnswer?.label)}</strong>。</p></details>`:
-        codeFields(step,index)}
+        step.kind==='manual'?`<label>验收规则<textarea class="text-field" name="criteria${index}" maxlength="2000" rows="3">${esc(step.criteria)}</textarea></label>
+        <p class="muted">学员提交作品后，由教师按这条规则核对。</p>`:codeFields(step,index)}
         <div class="actions"><button type="button" data-shift="-1" data-index="${index}" ${index===0?'disabled':''}>上移</button>
         <button type="button" data-shift="1" data-index="${index}" ${index===plan.steps.length-1?'disabled':''}>下移</button>
         <button type="button" data-remove="${index}">移除步骤</button></div></li>`).join('')}</ol>
@@ -440,10 +465,32 @@ function showTeacher(content,initial,perform,status) {
         <label>课程版本<select class="text-field" name="version">${versions.map(item=>option(item.number,item.title+' · 第 '+item.number+' 版')).join('')}</select></label>
         <div data-course-learners></div><div class="actions"><button class="primary" type="submit" disabled>分配给所选学员</button></div>
       </fieldset></form>`:'<p>发布后，可在这里选择课程版本并分配给学员。</p>'}</section>
+    ${model.reviews?.length?`<section class="panel below-body"><h2>待验收的作品</h2>${model.reviews.map((item,index)=>`
+      <form class="course-fieldset" data-review="${index}">
+        <h3>${esc(item.title)} · ${esc(learners.find(student=>student.id===item.student)?.name)}</h3>
+        <p class="course-note">验收规则：${esc(item.criteria)}</p><pre class="pi-log">${esc(item.response)}</pre>
+        <label>反馈<textarea class="text-field" name="feedback" maxlength="1000" rows="2"></textarea></label>
+        <div class="actions"><button type="submit" value="passed">通过</button>
+        <button type="submit" value="revise">退回修改</button></div>
+      </form>`).join('')}</section>`:''}
     <section class="panel below-body"><h2>学员进度</h2>${progress.length?progress.map(item=>`<p>
       <strong>${esc(learners.find(student=>student.id===item.student)?.name)}</strong> · ${esc(item.title)} · 第 ${item.version} 版 ·
       ${item.done}/${item.total} 步 ${item.next?'· '+esc(item.next):'· 已完成'}</p>`).join(''):'<p>课程分配后可在这里查看进度。</p>'}</section>`;
     const form=content.querySelector('[data-course-draft]');
+    content.querySelectorAll('[data-review]').forEach(review=>{
+      review.onsubmit=event=>{
+        event.preventDefault();
+        const {id,revision}=model.reviews[Number(review.dataset.review)];
+        const decision=event.submitter?.value;
+        const feedback=review.elements.feedback.value;
+        readForm();
+        perform(async()=>{
+          model=await request('review-manual',{id,revision,decision,feedback});
+          draw();
+          status(decision==='passed'?'已验收通过。':'已退回修改。');
+        },'正在保存验收结果…');
+      };
+    });
     const questionPicker=form.elements.questionId;
     if(questionPicker){
       questionPicker.value=plan.questionId||'';
@@ -534,8 +581,8 @@ function showStudent(content,model,perform,status) {
     const step=plan.steps[index];
     content.innerHTML=`<section class="panel below-body"><div class="actions"><a href="/?view=courses">返回我的课程</a>
       <span>${esc(plan.title)} · 第 ${assignment.version} 版${step?` · ${index+1} / ${plan.steps.length}`:''}</span></div>
-      ${step?`<form><fieldset class="course-fieldset">${stepContent(step,model.catalog,assignment.code,assignment.question,assignment.codeBrief)}
-        <div class="actions"><button type="submit" class="primary" value="${step.kind==='code'?'run':step.kind}">${{read:'下一步',predict:'检查预测',code:'验收代码'}[step.kind]}</button>
+      ${step?`<form><fieldset class="course-fieldset">${stepContent(step,model.catalog,assignment.code,assignment.question,assignment.codeBrief,assignment.submission)}
+        <div class="actions"><button type="submit" class="primary" ${assignment.submission?.status==='pending'?'disabled':''} value="${step.kind==='code'?'run':step.kind}">${{read:'下一步',predict:'检查预测',code:'验收代码',manual:assignment.submission?.status==='pending'?'等待教师核对':'提交教师验收'}[step.kind]}</button>
         ${step.kind==='code'?'<button type="submit" value="save-code">保存代码草稿</button>':''}</div>
       </fieldset></form>`:'<h2 tabindex="-1">本课已完成</h2>'}
       ${(!step||step.kind==='code')?codeResultMarkup(result):''}
@@ -564,7 +611,7 @@ function showStudent(content,model,perform,status) {
           return;
         }
         draw(action!=='save-code' && action!=='run' || assignment.index!==index);
-        status(action==='save-code'?'代码草稿已保存。':'');
+        status(action==='save-code'?'代码草稿已保存。':action==='manual'?'已提交，等待教师核对。':'');
       },action==='run'?'正在编译并验收代码…':'');
     };
   }

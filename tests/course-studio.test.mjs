@@ -119,7 +119,7 @@ test('registered course publication snapshots a plan and checks only the current
   const oldId=both.progress.find(item=>item.version===oldVersion).id;
   const latest=await ask('assign',{version:newVersion,students:[student.id]});
   const newId=latest.progress.find(item=>item.version===newVersion).id;
-  const study=(action,fields)=>other('course-studio',{action,...fields});
+  const study=(action,fields,status)=>other('course-studio',{action,...fields},status);
   const original=await study('read',{id:oldId,revision:0});
   assert.deepEqual(original.question,{snippet:question.snippet,prompt:question.prompt,
     choices:[{id:'1',label:'调用'},{id:'2',label:'工具结果'}]});
@@ -192,4 +192,28 @@ test('registered course publication snapshots a plan and checks only the current
   const aiTask=await study('open',{id:aiId});
   assert.equal(aiTask.plan.steps[0].title,'教师重写题面');
   assert.equal(aiTask.plan.steps[0].origin,undefined);
+  const manual={title:'人工验收课程',steps:[{kind:'manual',title:picked.practice.title,
+    text:picked.practice.instructions,criteria:picked.practice.acceptance+'，并说明文件缺失时的行为。'}]};
+  await ask('publish',{plan:{...manual,steps:[{...manual.steps[0],criteria:''}]}},400);
+  const manualVersion=(await ask('publish',{plan:manual})).versions[0].number;
+  const manualId=(await ask('assign',{version:manualVersion,students:[student.id]})).progress.find(item=>item.version===manualVersion).id;
+  let manualTask=await study('open',{id:manualId});
+  assert.equal(manualTask.criteria,manual.steps[0].criteria);
+  await study('run',{id:manualId,revision:manualTask.revision,code:'correct solution'},409);
+  manualTask=await study('manual',{id:manualId,revision:manualTask.revision,response:'首次提交'});
+  assert.equal(manualTask.index,0);
+  assert.equal(manualTask.submission.status,'pending');
+  await study('manual',{id:manualId,revision:manualTask.revision,response:'重复提交'},409);
+  const review=(await ask('teacher')).reviews.find(item=>item.id===manualId);
+  assert.equal(review.response,'首次提交');
+  assert.equal(review.criteria,manual.steps[0].criteria);
+  await ask('review-manual',{id:manualId,revision:review.revision,decision:'revise'},400);
+  await ask('review-manual',{id:manualId,revision:review.revision,decision:'revise',feedback:'请补充缺失文件的处理。'});
+  manualTask=await study('open',{id:manualId});
+  assert.equal(manualTask.submission.feedback,'请补充缺失文件的处理。');
+  manualTask=await study('manual',{id:manualId,revision:manualTask.revision,response:'已补充错误处理'});
+  await ask('review-manual',{id:manualId,revision:review.revision,decision:'passed'},409);
+  await ask('review-manual',{id:manualId,revision:manualTask.revision,decision:'passed'});
+  assert.equal((await study('open',{id:manualId})).index,1);
+
 });

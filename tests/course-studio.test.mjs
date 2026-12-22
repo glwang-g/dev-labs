@@ -10,10 +10,22 @@ test('registered course publication snapshots a plan and checks only the current
   process.env.DEVLABS_DATA_DIR=dir;
   const {createServer}=await import('../server.mjs');
   const checks=[];
+  const prompts=[];
+  let missingTask=false,repeatComparison=false;
+  const completePrep=async messages=>{
+    const request=JSON.parse(messages[1].content);
+    prompts.push(request);
+    const task=checkId=>({title:'验证调用结果',instructions:'核对调用与结果的对应关系',acceptance:'判断结果是否匹配',checkId});
+    return JSON.stringify({candidates:Array.from({length:request.count},(_,index)=>({
+      title:'备课候选 '+index,scenario:'情境 '+prompts.length+'-'+index,goal:'识别对应的工具结果',misconception:'按到达顺序配对',
+      comparison:repeatComparison?'同一套比较摘要':`适合第 ${index+1} 类学员，先观察配对过程。`,
+      needsReview:'',practice:task('loop'),transfer:missingTask?null:task('batch'),remediation:task('loop')
+    }))});
+  };
   const server=createServer({accountMode:true,publicRegistration:true,rustVerifier:async(lab,code)=>{
     checks.push({lab,code});
     return {outcome:code==='correct solution'?'passed':'failed',output:'test output'};
-  }});
+  },completePrep});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(async()=>{
     await new Promise(resolve=>server.close(resolve));
@@ -120,4 +132,64 @@ test('registered course publication snapshots a plan and checks only the current
   const revised=await study('read',{id:newId,revision:0});
   assert.equal(revised.question.prompt,latestQuestion.prompt);
   assert.equal((await study('predict',{id:newId,revision:revised.revision,answer:'2'})).feedback,latestQuestion.explanation);
+
+  const codePlan={title:'两项验收分别配置',steps:[
+    {kind:'code',title:'对回调用',concept:'按调用 ID 匹配',checkId:'batch',starter:'fn batch_draft() {}'},
+    {kind:'code',title:'恢复待办',concept:'会话恢复',checkId:'replay',starter:'fn replay_draft() {}'}
+  ]};
+  await ask('publish',{plan:{...codePlan,steps:[{...codePlan.steps[0],checkId:'unknown'}]}},400);
+  assert.equal((await ask('try-code',{checkId:'batch',code:'correct solution'})).outcome,'passed');
+  assert.equal((await ask('try-code',{checkId:'batch',code:'broken solution'})).outcome,'failed');
+  await learn('try-code',{checkId:'batch',code:'correct solution'},403);
+  const codeVersion=(await ask('publish',{plan:codePlan})).versions[0].number;
+  const codeId=(await ask('assign',{version:codeVersion,students:[student.id]})).progress.find(item=>item.version===codeVersion).id;
+  let task=await study('open',{id:codeId});
+  assert.equal(task.code,codePlan.steps[0].starter);
+  assert.equal(task.plan.steps[1].title,undefined);
+  assert.ok(!JSON.stringify(task).includes(codePlan.steps[1].starter));
+  task=await study('save-code',{id:codeId,revision:task.revision,code:'my batch draft'});
+  assert.equal((await study('open',{id:codeId})).code,'my batch draft');
+  task=await study('run',{id:codeId,revision:task.revision,code:'correct solution',checkId:'loop'});
+  assert.equal(checks.at(-1).lab,'batch');
+  assert.equal(task.index,1);
+  assert.equal(task.code,codePlan.steps[1].starter);
+  assert.equal(task.result,undefined);
+  task=await study('run',{id:codeId,revision:task.revision,code:'broken solution'});
+  assert.equal(checks.at(-1).lab,'replay');
+  assert.equal(task.index,1);
+  assert.equal(task.result.outcome,'failed');
+  assert.equal((await study('run',{id:codeId,revision:task.revision,code:'correct solution'})).index,2);
+
+  const concept='调用 ID',brief='学生会 Vec，重点练习乱序结果。';
+  await learn('prep-generate',{concept,brief,count:2},403);
+  assert.equal(prompts.length,0);
+  await ask('prep-preference',{preferences:'优先小型例子'});
+  const firstBatch=await ask('prep-generate',{concept,brief,count:2});
+  assert.equal(firstBatch.batch.length,2);
+  const [picked]=firstBatch.batch;
+  assert.match(picked.comparison,/适合/);
+  assert.deepEqual(prompts[0],{concept,brief,count:2});
+  assert.equal(picked.practice.checkId,undefined);
+  await ask('prep-favorite',{id:picked.id,favorite:true});
+  const secondBatch=await ask('prep-generate',{concept,brief,count:2});
+  assert.equal(secondBatch.favorites[0].id,picked.id);
+  assert.deepEqual(prompts[1],{concept,brief,count:2});
+  assert.equal((await ask('prep')).request.concept,concept);
+  missingTask=true;
+  await ask('prep-generate',{concept,brief,count:2},502);
+  assert.deepEqual((await ask('prep')).batch,secondBatch.batch);
+  missingTask=false;
+  repeatComparison=true;
+  await ask('prep-generate',{concept,brief,count:2},502);
+  assert.deepEqual((await ask('prep')).batch,secondBatch.batch);
+  const prepped={title:'AI 候选经教师改写',steps:[{kind:'code',title:'教师重写题面',text:'关注请求顺序',
+    checkId:'batch',origin:{id:picked.id,role:'transfer',skillVersion:'wrong'}}]};
+  const savedPrep=await ask('save',{plan:prepped});
+  assert.equal(savedPrep.plan.steps[0].origin.skillVersion,'course-prep-v3');
+  assert.equal(savedPrep.plan.steps[0].title,'教师重写题面');
+  const number=(await ask('publish',{plan:prepped})).versions[0].number;
+  const aiId=(await ask('assign',{version:number,students:[student.id]})).progress.find(item=>item.version===number).id;
+  const aiTask=await study('open',{id:aiId});
+  assert.equal(aiTask.plan.steps[0].title,'教师重写题面');
+  assert.equal(aiTask.plan.steps[0].origin,undefined);
 });

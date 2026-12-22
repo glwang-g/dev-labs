@@ -10,6 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'devlabs-test-'));
 process.env.DEVLABS_DATA_DIR = temp;
+process.env.DEVLABS_AI_CONFIG_FILE = path.join(temp,'.env.local');
+for (const name of ['DEEPSEEK_API_KEY','AI_BASE_URL','AI_API_KEY','AI_MODEL']) delete process.env[name];
 const { initialize, createServer, command } = await import('../server.mjs');
 let server, origin;
 before(async () => { await initialize(); server = createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); origin = `http://127.0.0.1:${server.address().port}`; });

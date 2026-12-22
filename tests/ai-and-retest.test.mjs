@@ -4,6 +4,30 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {completeAi,readAiProvider} from '../lib/ai-provider.mjs';
+
+test('DeepSeek reads the local key and targets the official model without exposing it',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'devlabs-ai-config-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'.env.local');
+  assert.equal(await readAiProvider(file,{}),null);
+  await fs.writeFile(file,'DEEPSEEK_API_KEY="fixture-deepseek"\n');
+  const provider=await readAiProvider(file,{});
+  const answer=await completeAi(provider,[{role:'user',content:'测试'}],{fetcher:async(url,request)=>{
+    assert.equal(url,'https://api.deepseek.com/chat/completions');
+    assert.equal(request.headers.authorization,'Bearer fixture-deepseek');
+    const body=JSON.parse(request.body);
+    assert.equal(body.model,'deepseek-flash');
+    assert.deepEqual(body.thinking,{type:'disabled'});
+    assert.equal(JSON.stringify(body).includes('fixture-deepseek'),false);
+    return Response.json({choices:[{message:{content:'测试回复'}}]});
+  }});
+  assert.equal(answer,'测试回复');
+  const configured=await readAiProvider(file,{AI_BASE_URL:'https://example.test/v1',AI_MODEL:'fixture',AI_API_KEY:'other'});
+  assert.equal(configured.model,'fixture');
+  await fs.writeFile(file,'DEEPSEEK_API_KEY=\n');
+  assert.equal(await readAiProvider(file,{}),null);
+});
 
 test('AI is explicit and advisory; delayed retest waits seven days and disables assistance', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'devlabs-ai-test-'));

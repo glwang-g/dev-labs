@@ -246,6 +246,37 @@
 .course-steps li { min-width:0; padding:.8rem; border:1px solid var(--line); border-radius:8px; }
 .course-steps li h2 { font-size:1rem; margin:0 0 .6rem; }
 .course-steps li label { margin-bottom:.65rem; }
+.course-canvas { display:grid; grid-template-columns:minmax(9rem, 12rem) minmax(0, 1fr); gap:1rem; align-items:start; }
+.course-canvas-palette { display:grid; gap:.45rem; }
+.course-ai-field { margin-bottom:.65rem; }
+.course-ai-field-heading { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.35rem; }
+.course-steps .course-ai-field-heading label { margin:0; }
+.course-card-ai-trigger { flex:none; padding:.2rem .5rem; }
+.course-card-ai {
+  width:min(30rem, calc(100vw - 2rem)); max-height:80vh; overflow:auto;
+  padding:1rem; border:1px solid var(--line); border-radius:12px;
+  background:Canvas; color:CanvasText; box-sizing:border-box;
+}
+.course-card-ai:popover-open { display:grid; gap:.55rem; }
+.course-card-ai-header { display:flex; align-items:center; justify-content:space-between; gap:.75rem; }
+.course-card-ai-header h3 { margin:0; font-size:1rem; overflow-wrap:anywhere; }
+.course-canvas-track { margin:0; }
+.course-canvas-track > li { min-width:0; }
+.course-canvas-track .course-drop-end { list-style:none; border-style:dashed; color:var(--muted); }
+.course-canvas-palette [draggable], .course-grip { cursor:grab; }
+.course-branch { margin:.75rem 0 .75rem 1rem; padding:.75rem; border:1px dashed currentColor; min-width:0; }
+@media (max-width:42rem) {
+  .course-canvas { grid-template-columns:minmax(0, 1fr); }
+  .course-canvas-palette { grid-template-columns:repeat(auto-fit, minmax(8rem, 1fr)); }
+  .course-canvas-palette h2, .course-canvas-palette p { grid-column:1 / -1; }
+}
+.course-step-heading { display:flex; align-items:center; gap:.6rem; }
+.course-knowledge-trigger { border-radius:50%; min-width:2.5rem; min-height:2.5rem; padding:.25rem; }
+.course-knowledge {
+  width:min(32rem, calc(100vw - 2rem)); max-height:75vh; overflow:auto;
+  padding:1rem; border:1px solid currentColor; border-radius:.75rem;
+  background:Canvas; color:CanvasText; box-sizing:border-box;
+}
 .course-note { white-space:pre-wrap; overflow-wrap:anywhere; }
 .course-question-options { display:grid; gap:.75rem; }
 .course-choice { display:grid; gap:.5rem; min-width:0; border:1px solid var(--line); border-radius:8px; padding:.75rem; }

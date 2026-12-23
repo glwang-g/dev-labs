@@ -1,6 +1,7 @@
 import {createRustPi,rustPiEvidence,rustPiResume} from './lib/rust-pi.mjs';
 import {remoteRustVerifier} from './lib/rust-pi-remote.mjs';
 import {completeAi,readAiProvider} from './lib/ai-provider.mjs';
+import {verifyRustFiles} from './lib/course-rust-files.mjs';
 import {createCourseStudio} from './lib/course-studio.mjs';
 import {createAccounts} from './lib/accounts.mjs';
 import {importGuestWorkspace,workspaceContents} from './lib/workspace-copy.mjs';
@@ -694,11 +695,11 @@ async function pilotSession(owner,id,sessions) {
   return selected;
 }
 export const initialize = legacy.initialize;
-export function createServer({ accountMode = false, trial, publicRegistration = false, rustVerifier, completePrep } = {}) {
+export function createServer({ accountMode = false, trial, publicRegistration = false, rustVerifier, completePrep, rustFilesVerifier } = {}) {
   if (trial&&!accountMode) throw new Error('多设备试教需要账号模式。');
   if(publicRegistration&&(!accountMode||trial))throw new Error('公网注册需要独立的账号模式。');
   const accounts = accountMode ? createAccounts(path.join(BASE,'accounts.sqlite')) : null;
-  const courseStudio = publicRegistration && rustVerifier && createCourseStudio(BASE,rustVerifier,accounts.active,completePrep);
+  const courseStudio = publicRegistration && rustVerifier && createCourseStudio(BASE,rustVerifier,accounts.active,completePrep,rustFilesVerifier);
   const workspaces = new Map();
   async function activePilotFor(principal,links=accounts?.list(principal)) {
     if (principal?.role!=='student') return null;
@@ -1007,7 +1008,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!accountMode) await initialize();
       const rustOrigin=process.env.DEVLABS_RUST_EXECUTOR_ORIGIN;
       const rustVerifier=rustOrigin&&publicRegistration?remoteRustVerifier(rustOrigin):undefined;
-      const server=createServer({accountMode,publicRegistration,rustVerifier}), port=Number(process.env.PORT || 4317);
+      const rustFilesVerifier=process.env.DEVLABS_TRUSTED_RUST_FILES==='1'?verifyRustFiles:undefined;
+      const server=createServer({accountMode,publicRegistration,rustVerifier,rustFilesVerifier}), port=Number(process.env.PORT || 4317);
       server.listen(port,'127.0.0.1',()=>console.log(`Knowvia：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
     }
   }

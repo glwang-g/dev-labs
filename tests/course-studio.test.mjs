@@ -10,12 +10,22 @@ test('registered course publication snapshots a plan and checks only the current
   process.env.DEVLABS_DATA_DIR=dir;
   const {createServer}=await import('../server.mjs');
   const checks=[];
-  const prompts=[];
-  let missingTask=false,repeatComparison=false;
+  const prompts=[], fieldPrompts=[];
+  let missingTask=false,repeatComparison=false,missingExample=false;
   const completePrep=async messages=>{
     const request=JSON.parse(messages[1].content);
+    if(request.intent)return JSON.stringify({title:'Rust 记录排序',reason:'先练数值排序',review:['确认同分顺序'],
+      steps:[{kind:'manual',title:'输出排序文件',text:'提交 Rust 程序和输出',language:'Rust',
+        codeExample:'fn main() {}',criteria:'按分数降序',cases:[{name:'排序',input:'2 11 20',expected:'20 11 2'}]}]});
+    if(request.target){
+      fieldPrompts.push(request);
+      if(request.target==='prediction')return JSON.stringify({value:{title:'预测筛选结果',concept:'行首匹配',
+        prompt:'哪一行会被保留？',snippet:'ERROR one\nINFO ERROR two',choices:[{label:'第一行'},{label:'第二行'}],
+        answer:'1',explanation:'只有第一行以 ERROR 开头。'}});
+      return JSON.stringify({criteria:['只保留行首匹配的日志。']});
+    }
     prompts.push(request);
-    const task=checkId=>({title:'验证调用结果',instructions:'核对调用与结果的对应关系',acceptance:'判断结果是否匹配',checkId});
+    const task=checkId=>({title:'验证调用结果',instructions:'核对调用与结果的对应关系',example:missingExample?undefined:'输入 ID 2、1，输出按 ID 对应的结果。',acceptance:'判断结果是否匹配',checkId});
     return JSON.stringify({candidates:Array.from({length:request.count},(_,index)=>({
       title:'备课候选 '+index,scenario:'情境 '+prompts.length+'-'+index,goal:'识别对应的工具结果',misconception:'按到达顺序配对',
       comparison:repeatComparison?'同一套比较摘要':`适合第 ${index+1} 类学员，先观察配对过程。`,
@@ -25,7 +35,9 @@ test('registered course publication snapshots a plan and checks only the current
   const server=createServer({accountMode:true,publicRegistration:true,rustVerifier:async(lab,code)=>{
     checks.push({lab,code});
     return {outcome:code==='correct solution'?'passed':'failed',output:'test output'};
-  },completePrep});
+  },completePrep,rustFilesVerifier:async(source,cases)=>cases.map(({name})=>({
+    name,passed:source==='reference',reason:source==='reference'?'文件内容匹配':'文件内容不匹配'
+  }))});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(async()=>{
     await new Promise(resolve=>server.close(resolve));
@@ -168,6 +180,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(firstBatch.batch.length,2);
   const [picked]=firstBatch.batch;
   assert.match(picked.comparison,/适合/);
+  assert.match(picked.practice.example,/输入.*输出/);
   assert.deepEqual(prompts[0],{concept,brief,count:2});
   assert.equal(picked.practice.checkId,undefined);
   await ask('prep-favorite',{id:picked.id,favorite:true});
@@ -179,13 +192,17 @@ test('registered course publication snapshots a plan and checks only the current
   await ask('prep-generate',{concept,brief,count:2},502);
   assert.deepEqual((await ask('prep')).batch,secondBatch.batch);
   missingTask=false;
+  missingExample=true;
+  await ask('prep-generate',{concept,brief,count:2},502);
+  assert.deepEqual((await ask('prep')).batch,secondBatch.batch);
+  missingExample=false;
   repeatComparison=true;
   await ask('prep-generate',{concept,brief,count:2},502);
   assert.deepEqual((await ask('prep')).batch,secondBatch.batch);
   const prepped={title:'AI 候选经教师改写',steps:[{kind:'code',title:'教师重写题面',text:'关注请求顺序',
     checkId:'batch',origin:{id:picked.id,role:'transfer',skillVersion:'wrong'}}]};
   const savedPrep=await ask('save',{plan:prepped});
-  assert.equal(savedPrep.plan.steps[0].origin.skillVersion,'course-prep-v3');
+  assert.equal(savedPrep.plan.steps[0].origin.skillVersion,'course-prep-v4');
   assert.equal(savedPrep.plan.steps[0].title,'教师重写题面');
   const number=(await ask('publish',{plan:prepped})).versions[0].number;
   const aiId=(await ask('assign',{version:number,students:[student.id]})).progress.find(item=>item.version===number).id;
@@ -193,12 +210,16 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(aiTask.plan.steps[0].title,'教师重写题面');
   assert.equal(aiTask.plan.steps[0].origin,undefined);
   const manual={title:'人工验收课程',steps:[{kind:'manual',title:picked.practice.title,
-    text:picked.practice.instructions,criteria:picked.practice.acceptance+'，并说明文件缺失时的行为。'}]};
+    text:picked.practice.instructions,knowledge:'先区分行首匹配与包含匹配。',role:'practice',criteria:picked.practice.acceptance+'，并说明文件缺失时的行为。'}]};
   await ask('publish',{plan:{...manual,steps:[{...manual.steps[0],criteria:''}]}},400);
+  const noPrompt=await ask('publish',{plan:{...manual,steps:[{...manual.steps[0],text:'  '}]}},400);
+  assert.match(noPrompt.error,/题面/);
   const manualVersion=(await ask('publish',{plan:manual})).versions[0].number;
   const manualId=(await ask('assign',{version:manualVersion,students:[student.id]})).progress.find(item=>item.version===manualVersion).id;
   let manualTask=await study('open',{id:manualId});
   assert.equal(manualTask.criteria,manual.steps[0].criteria);
+  assert.equal(manualTask.plan.steps[0].text,manual.steps[0].text);
+  assert.equal(manualTask.plan.steps[0].knowledge,manual.steps[0].knowledge);
   await study('run',{id:manualId,revision:manualTask.revision,code:'correct solution'},409);
   manualTask=await study('manual',{id:manualId,revision:manualTask.revision,response:'首次提交'});
   assert.equal(manualTask.index,0);
@@ -215,5 +236,108 @@ test('registered course publication snapshots a plan and checks only the current
   await ask('review-manual',{id:manualId,revision:review.revision,decision:'passed'},409);
   await ask('review-manual',{id:manualId,revision:manualTask.revision,decision:'passed'});
   assert.equal((await study('open',{id:manualId})).index,1);
+
+  const loaded=(await ask('edit-version',{version:manualVersion})).plan;
+  assert.equal(loaded.steps[0].criteria,manual.steps[0].criteria);
+  await learn('edit-version',{version:manualVersion},403);
+  const archived=await ask('archive-version',{version:manualVersion});
+  assert.equal(archived.versions.find(item=>item.number===manualVersion).status,'archived');
+  await ask('assign',{version:manualVersion,students:[student.id]},409);
+  const deleted=await ask('delete-version',{version:manualVersion});
+  assert.equal(deleted.versions.find(item=>item.number===manualVersion).status,'deleted');
+  await ask('edit-version',{version:manualVersion},409);
+  await ask('assign',{version:manualVersion,students:[student.id]},409);
+  assert.equal((await study('open',{id:manualId})).index,1);
+  const revisedManual=await ask('publish',{plan:{...loaded,title:'人工验收课程修订版',
+    steps:[{...loaded.steps[0],role:'transfer'}]}});
+  assert.equal(revisedManual.plan.steps[0].knowledge,undefined);
+  assert.ok(revisedManual.publishedVersion>manualVersion);
+  let restored=await ask('restore-version',{version:manualVersion});
+  assert.equal(restored.versions.find(item=>item.number===manualVersion).status,'archived');
+  restored=await ask('restore-version',{version:manualVersion});
+  assert.equal(restored.versions.find(item=>item.number===manualVersion).status,'published');
+
+  const criteria='能筛出行首 ERROR\n文件缺失时给出提示';
+  const branchPlan={title:'带条件补练的练习',steps:[{kind:'manual',title:'筛选日志',text:'提交筛选程序',
+    criteria,codeExample:'INFO started',remediation:{title:'处理文件缺失',text:'提交最小错误处理示例',
+      criteria:'可读的错误提示',trigger:'文件缺失时给出提示'}}]};
+  await ask('publish',{plan:{...branchPlan,steps:[{...branchPlan.steps[0],
+    remediation:{...branchPlan.steps[0].remediation,trigger:'不存在的条件'}}]}},400);
+  const branchVersion=(await ask('publish',{plan:branchPlan})).publishedVersion;
+  const branchId=(await ask('assign',{version:branchVersion,students:[student.id]})).progress.find(item=>item.version===branchVersion).id;
+  let branchTask=await study('open',{id:branchId});
+  assert.equal(branchTask.plan.steps[0].criteria,criteria);
+  assert.equal(branchTask.plan.steps[0].codeExample,'INFO started');
+  const submitBranch=async response=>study('manual',{id:branchId,revision:branchTask.revision,response});
+  const reviewBranch=async (decision,extra={})=>ask('review-manual',{id:branchId,revision:branchTask.revision,decision,...extra});
+  branchTask=await submitBranch('第一次提交');
+  await ask('review-manual',{id:branchId,revision:branchTask.revision,decision:'passed',failed:[1]},400);
+  await reviewBranch('revise',{failed:[0],feedback:'请检查行首匹配。'});
+  branchTask=await study('open',{id:branchId});
+  assert.equal(branchTask.inRemediation,false);
+  branchTask=await submitBranch('修复筛选方式');
+  await reviewBranch('revise',{failed:[1],feedback:'请处理文件缺失。'});
+  branchTask=await study('open',{id:branchId});
+  assert.equal(branchTask.inRemediation,true);
+  assert.equal(branchTask.plan.steps[0].title,'处理文件缺失');
+  assert.equal(branchTask.criteria,'可读的错误提示');
+  branchTask=await submitBranch('补练作品');
+  await reviewBranch('passed');
+  branchTask=await study('open',{id:branchId});
+  assert.equal(branchTask.inRemediation,false);
+  assert.equal(branchTask.index,0);
+  assert.equal(branchTask.submission.response,'修复筛选方式');
+  branchTask=await submitBranch('修复后的原题作品');
+  await reviewBranch('passed');
+  assert.equal((await study('open',{id:branchId})).index,1);
+
+  const card={kind:'manual',activity:'debug',title:'修复日志筛选',text:'提交修复后的程序',criteria:'私有旧规则',language:'Rust',codeExample:'if line.includes("ERROR")',knowledge:'区分行首与包含匹配'};
+  await learn('draft-field',{card,target:'criteria'},403);
+  const oldDraft=(await ask('teacher')).plan;
+  const drafted=await ask('draft-field',{card,target:'criteria',brief:'只给一个可观察条件'});
+  assert.equal(drafted.value,'只保留行首匹配的日志。');
+  assert.deepEqual(fieldPrompts[0],{target:'criteria',card:{kind:'manual',activity:'debug',
+    title:card.title,text:card.text,language:'Rust',codeExample:card.codeExample,knowledge:card.knowledge},brief:'只给一个可观察条件'});
+  const generatedPrediction=await ask('draft-field',{target:'prediction',card:{kind:'predict',title:'预测输出'},
+    brief:'根据引用代码出一道预测题',reference:{title:card.title,codeExample:'ERROR one\nINFO ERROR two'}});
+  assert.equal(generatedPrediction.value.answer,'1');
+  assert.equal(fieldPrompts[1].reference.codeExample,'ERROR one\nINFO ERROR two');
+  await ask('draft-field',{card:{...card,activity:'transfer'},target:'codeExample'},400);
+  assert.deepEqual((await ask('teacher')).plan,oldDraft);
+
+  const intent='教学生用 Rust 读取记录并按分数倒序输出。';
+  await learn('draft-lesson',{intent},403);
+  const draftLesson=await ask('draft-lesson',{intent});
+  assert.equal(draftLesson.plan.title,'Rust 记录排序');
+  assert.deepEqual(draftLesson.review,['确认同分顺序']);
+  assert.deepEqual((await ask('teacher')).plan,oldDraft);
+  const draftCases=draftLesson.plan.steps[0].cases;
+  const trial=await ask('trial-cases',{cases:JSON.stringify(draftCases),reference:['20 11 2'],incorrect:['2 20 11']});
+  assert.equal(trial.verified,true);
+  assert.equal((await ask('trial-cases',{cases:draftCases,reference:['20 11 2'],incorrect:['20 11 2']})).verified,false);
+  const draftedVersion=(await ask('publish',{plan:draftLesson.plan})).publishedVersion;
+  const draftedId=(await ask('assign',{version:draftedVersion,students:[student.id]})).progress.find(item=>item.version===draftedVersion).id;
+  let draftedTask=await study('open',{id:draftedId});
+  assert.deepEqual(draftedTask.cases,[{name:'排序',input:'2 11 20'}]);
+  await study('manual',{id:draftedId,revision:draftedTask.revision,response:'Rust 代码',outputs:[]},400);
+  draftedTask=await study('manual',{id:draftedId,revision:draftedTask.revision,response:'Rust 代码',outputs:['2 20 11']});
+  assert.equal(draftedTask.index,0);
+  assert.equal(draftedTask.submission.status,'pending');
+  assert.deepEqual(draftedTask.submission.checks,[{name:'排序',passed:false}]);
+  assert.deepEqual((await ask('teacher')).reviews.find(item=>item.id===draftedId).checks,draftedTask.submission.checks);
+
+  const filesPlan={...draftLesson.plan,steps:[{...draftLesson.plan.steps[0],casesMode:'rust-files'}]};
+  const fileTrial=await ask('trial-rust-files',{cases:draftCases,reference:'reference',incorrect:'lexical sort'});
+  assert.equal(fileTrial.verified,true);
+  assert.equal(fileTrial.incorrect[0].reason,'文件内容不匹配');
+  const filesVersion=(await ask('publish',{plan:filesPlan})).publishedVersion;
+  const filesId=(await ask('assign',{version:filesVersion,students:[student.id]})).progress.find(item=>item.version===filesVersion).id;
+  let filesTask=await study('open',{id:filesId});
+  assert.equal(filesTask.casesMode,'rust-files');
+  await study('manual',{id:filesId,revision:filesTask.revision,response:'reference'},400);
+  filesTask=await study('run-rust-files',{id:filesId,revision:filesTask.revision,response:'lexical sort'});
+  assert.equal(filesTask.index,0);
+  assert.deepEqual(filesTask.submission.checks,fileTrial.incorrect);
+  await study('run-rust-files',{id:filesId,revision:filesTask.revision,response:'reference'},409);
 
 });

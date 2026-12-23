@@ -1008,7 +1008,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!accountMode) await initialize();
       const rustOrigin=process.env.DEVLABS_RUST_EXECUTOR_ORIGIN;
       const rustVerifier=rustOrigin&&publicRegistration?remoteRustVerifier(rustOrigin):undefined;
-      const rustFilesVerifier=process.env.DEVLABS_TRUSTED_RUST_FILES==='1'?verifyRustFiles:undefined;
+      const rustFilesVerifier=process.env.DEVLABS_TRUSTED_RUST_FILES==='1'?verifyRustFiles:
+        process.env.DEVLABS_REMOTE_RUST_FILES==='1'?rustVerifier?.files:undefined;
       const server=createServer({accountMode,publicRegistration,rustVerifier,rustFilesVerifier}), port=Number(process.env.PORT || 4317);
       server.listen(port,'127.0.0.1',()=>console.log(`Knowvia：http://127.0.0.1:${port}（${accountMode?'账号与匿名体验':'单学员'}）`));
     }

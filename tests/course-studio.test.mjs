@@ -14,6 +14,9 @@ test('registered course publication snapshots a plan and checks only the current
   let missingTask=false,repeatComparison=false,missingExample=false;
   const completePrep=async messages=>{
     const request=JSON.parse(messages[1].content);
+    if(request.mode==='plan')return JSON.stringify({steps:['定位输入文件','读取记录','解析字段','按字段排序','写出结果']});
+    if(request.mode==='step')return JSON.stringify({hint:'先查看输出路径。',line:1});
+    if(request.mode==='scaffold')return JSON.stringify({scaffold:'fn main() { /* TODO: 由学生实现 */ }'});
     if(request.intent)return JSON.stringify({title:'Rust 记录排序',reason:'先练数值排序',review:['确认同分顺序'],
       steps:[{kind:'manual',title:'输出排序文件',text:'提交 Rust 程序和输出',language:'Rust',
         codeExample:'fn main() {}',criteria:'按分数降序',cases:[{name:'排序',input:'2 11 20',expected:'20 11 2'}]}]});
@@ -32,10 +35,10 @@ test('registered course publication snapshots a plan and checks only the current
       needsReview:'',practice:task('loop'),transfer:missingTask?null:task('batch'),remediation:task('loop')
     }))});
   };
-  const server=createServer({accountMode:true,publicRegistration:true,rustVerifier:async(lab,code)=>{
+  const server=createServer({accountMode:true,publicRegistration:true,rustVerifier:Object.assign(async(lab,code)=>{
     checks.push({lab,code});
     return {outcome:code==='correct solution'?'passed':'failed',output:'test output'};
-  },completePrep,rustFilesVerifier:async(source,cases)=>cases.map(({name})=>({
+  },{program:async (language,source,cases)=>cases.map(({name,input})=>({name,passed:true,reason:'运行完成',actual:language+':'+input}))}),completePrep,rustFilesVerifier:async(source,cases)=>cases.map(({name})=>({
     name,passed:source==='reference',reason:source==='reference'?'文件内容匹配':'文件内容不匹配'
   }))});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -309,6 +312,8 @@ test('registered course publication snapshots a plan and checks only the current
   await learn('draft-lesson',{intent},403);
   const draftLesson=await ask('draft-lesson',{intent});
   assert.equal(draftLesson.plan.title,'Rust 记录排序');
+  assert.equal(draftLesson.plan.runtimeScope,'rust');
+  assert.equal(draftLesson.plan.steps[0].language,'Rust');
   assert.deepEqual(draftLesson.review,['确认同分顺序']);
   assert.deepEqual((await ask('teacher')).plan,oldDraft);
   const draftCases=draftLesson.plan.steps[0].cases;
@@ -327,6 +332,9 @@ test('registered course publication snapshots a plan and checks only the current
   assert.deepEqual((await ask('teacher')).reviews.find(item=>item.id===draftedId).checks,draftedTask.submission.checks);
 
   const filesPlan={...draftLesson.plan,steps:[{...draftLesson.plan.steps[0],casesMode:'rust-files'}]};
+  const previewRun=await ask('preview-rust-files',{cases:draftCases,reference:'reference'});
+  assert.equal(previewRun.checks[0].passed,true);
+  await study('preview-rust-files',{cases:draftCases,reference:'reference'},403);
   const fileTrial=await ask('trial-rust-files',{cases:draftCases,reference:'reference',incorrect:'lexical sort'});
   assert.equal(fileTrial.verified,true);
   assert.equal(fileTrial.incorrect[0].reason,'文件内容不匹配');
@@ -335,9 +343,66 @@ test('registered course publication snapshots a plan and checks only the current
   let filesTask=await study('open',{id:filesId});
   assert.equal(filesTask.casesMode,'rust-files');
   await study('manual',{id:filesId,revision:filesTask.revision,response:'reference'},400);
+  filesTask=await study('try-rust-files',{id:filesId,revision:filesTask.revision,response:'lexical sort'});
+  assert.equal(filesTask.submission,undefined);
+  assert.deepEqual(filesTask.fileDraft.checks,fileTrial.incorrect);
+  assert.ok(!(await ask('teacher')).reviews.some(item=>item.id===filesId));
+  filesTask=await study('save-rust-files',{id:filesId,revision:filesTask.revision,response:'reference'});
+  assert.equal(filesTask.fileDraft.checks,undefined);
+  assert.equal((await study('open',{id:filesId})).fileDraft.response,'reference');
   filesTask=await study('run-rust-files',{id:filesId,revision:filesTask.revision,response:'lexical sort'});
   assert.equal(filesTask.index,0);
   assert.deepEqual(filesTask.submission.checks,fileTrial.incorrect);
   await study('run-rust-files',{id:filesId,revision:filesTask.revision,response:'reference'},409);
+
+  const editableDraft={title:'只讲解的课',intent:'我想先讲文件读写',steps:[{kind:'read',title:'读文件',text:'示例'}]};
+  const savedLecture=await ask('save',{plan:editableDraft});
+  const emptyDraft=await ask('save',{plan:{...editableDraft,title:'',steps:[]}});
+  assert.equal(emptyDraft.draftUndoCount,savedLecture.draftUndoCount+1);
+  assert.deepEqual((await ask('teacher')).plan.steps,[]);
+  assert.equal((await ask('teacher')).plan.intent,editableDraft.intent);
+  const sameDraft=await ask('save',{plan:emptyDraft.plan});
+  assert.equal(sameDraft.draftUndoCount,emptyDraft.draftUndoCount);
+  await ask('publish',{plan:emptyDraft.plan},400);
+  const undoneOnce=await ask('undo-draft');
+  assert.deepEqual(undoneOnce.plan,savedLecture.plan);
+  const undoneTwice=await ask('undo-draft');
+  assert.notEqual(undoneTwice.plan.title,savedLecture.plan.title);
+  assert.equal((await study('open',{id:filesId})).submission.status,'pending');
+  const incomplete={title:'',steps:[{kind:'manual',title:'',cases:'[{"name":'}]};
+  assert.equal((await ask('save',{plan:incomplete})).plan.steps[0].cases,'[{"name":');
+  await ask('publish',{plan:incomplete},400);
+
+  const javaPlan={title:'Java 在线练习',steps:[{kind:'manual',title:'输出一行',text:'写一个 Java 程序',
+    criteria:'输出一行文本',casesMode:'program',runtime:'java'}]};
+  const javaPreview=await ask('preview-program',{runtime:'java',reference:'public class Museum {}'});
+  assert.equal(javaPreview.checks[0].actual,'java:');
+  const javaTrial=await ask('trial-program',{runtime:'java',reference:'public class Museum {}',
+    incorrect:'public class Museum {}',cases:[{name:'测试输出',input:'',expected:'java:'}]});
+  assert.equal(javaTrial.reference[0].actual,'java:');
+  assert.equal(javaTrial.verified,false);
+  const javaVersion=(await ask('publish',{plan:javaPlan})).publishedVersion;
+  const javaId=(await ask('assign',{version:javaVersion,students:[student.id]})).progress.find(item=>item.version===javaVersion).id;
+  let javaTask=await study('open',{id:javaId});
+  assert.equal(javaTask.runtime.filename,'Museum.java');
+  assert.equal(javaTask.cases[0].name,'运行程序');
+  javaTask=await study('try-rust-files',{id:javaId,revision:javaTask.revision,response:'public class Museum {}'});
+  assert.equal(javaTask.fileDraft.checks[0].actual,'java:');
+  assert.equal(javaTask.submission,undefined);
+  assert.equal(javaTask.coachAvailable,true);
+  const coachInput={id:javaId,revision:javaTask.revision,code:'public class Museum {}'};
+  const roadmap=await study('coach-program',{...coachInput,mode:'plan'});
+  assert.equal(roadmap.steps.length,5);
+  const hint=await study('coach-program',{...coachInput,mode:'step',step:roadmap.steps[4]});
+  assert.equal(hint.line,1);
+  assert.match((await study('coach-program',{...coachInput,mode:'scaffold'})).scaffold,/TODO/);
+  assert.equal((await study('open',{id:javaId})).fileDraft.response,coachInput.code);
+  const independent={...javaPlan,title:'Java 独立变式',steps:[{...javaPlan.steps[0],role:'transfer'}]};
+  const independentVersion=(await ask('publish',{plan:independent})).publishedVersion;
+  const independentId=(await ask('assign',{version:independentVersion,students:[student.id]})).progress.find(item=>item.version===independentVersion).id;
+  const independentTask=await study('open',{id:independentId});
+  assert.equal(independentTask.coachAvailable,false);
+  await study('coach-program',{id:independentId,revision:independentTask.revision,mode:'plan',code:''},403);
+
 
 });

@@ -1,4 +1,5 @@
 import {apiFetch} from './account-api.js';
+import {bindCodeEditor} from './code-editor.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const kindNames={read:'阅读',predict:'预测',code:'代码验收',manual:'动手验收'};
@@ -30,9 +31,9 @@ const questionExample=`<details class="course-question-example">
   <p><strong>答对后的解析</strong>　两条消息都无法同时满足类型和 ID 条件，所以打印 <code>None</code>。把第二条的 ID 改成 <code>read-7</code>，才会找到笔记内容。</p>
 </details>`;
 
-async function request(action,fields={}) {
+async function request(action,fields={}, options={}) {
   const response=await apiFetch('/api/course-studio',{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({action,...fields})});
+    body:JSON.stringify({action,...fields}),...options});
   const result=await response.json();
   if(!response.ok)throw new Error(result.error);
   return result;
@@ -51,16 +52,21 @@ function aiField(index,target,label,control) {
       data-ai-label="${label}" aria-label="AI 起草${label}">✦ AI</button></div>${control}</div>`;
 }
 
-function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief,submission) {
+function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief,submission,fileExercise=false) {
   const prompt=question?.prompt||catalog.question;
   const choices=question?.choices||catalog.choices;
+  const exampleInHelp=fileExercise&&step.activity!=='debug'&&step.codeExample;
+  const criteriaInHelp=fileExercise&&step.criteria;
+  const hasHelp=step.knowledge||exampleInHelp||criteriaInHelp;
   return `<div class="course-step-heading"><h2 tabindex="-1">${esc(step.title)}</h2>
-    ${step.knowledge?`<button type="button" class="course-knowledge-trigger" popovertarget="course-knowledge" aria-label="查看知识点讲解">？</button>
+    ${hasHelp?`<button type="button" class="course-knowledge-trigger" popovertarget="course-knowledge" aria-label="查看题目补充说明">？</button>
       <aside id="course-knowledge" class="course-knowledge" popover aria-labelledby="course-knowledge-title">
-        <h3 id="course-knowledge-title">知识点讲解</h3>
-        <p class="course-note">${esc(step.knowledge)}</p>
+        <h3 id="course-knowledge-title">题目补充说明</h3>
+        ${step.knowledge?`<h4>知识点讲解</h4><p class="course-note">${esc(step.knowledge)}</p>`:''}
+        ${exampleInHelp?`<h4>参考示例</h4><pre class="pi-log">${esc(exampleInHelp)}</pre>`:''}
+        ${criteriaInHelp?`<h4>验收规则</h4><p class="course-note">${esc(criteriaInHelp)}</p>`:''}
         <button type="button" popovertarget="course-knowledge" popovertargetaction="hide">关闭</button>
-      </aside>`:''}</div>${step.codeExample?`<details ${step.activity==='debug'?'open':''}><summary>${step.activity==='debug'?'待修复代码':'查看代码示例'}</summary>
+      </aside>`:''}</div>${!fileExercise&&step.codeExample?`<details ${step.activity==='debug'?'open':''}><summary>${step.activity==='debug'?'待修复代码':'查看代码示例'}</summary>
       <pre class="pi-log">${esc(step.codeExample)}</pre></details>`:''}${step.kind==='manual'?`<section>
         <h3>题目</h3>${step.text?`<p class="course-note">${esc(step.text)}</p>`:'<p>这个版本还没有题面，请向教师确认任务。</p>'}
       </section>`:step.text?`<p class="course-note">${esc(step.text)}</p>`:''}${
@@ -68,10 +74,10 @@ function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief,subm
     step.kind==='predict'?`${question?`<pre class="pi-log">${esc(question.snippet)}</pre>`:example(catalog.starter)}
       <label>${esc(prompt)}<select class="text-field" name="answer" required>
       <option value="">请选择一个答案</option>${choices.map(choice=>option(choice.id,choice.label)).join('')}</select></label>`:
-    step.kind==='manual'?`<section><h3>验收规则</h3><p class="course-note">${esc(step.criteria)}</p></section>
+    step.kind==='manual'?`${fileExercise?'':`<section><h3>验收规则</h3><p class="course-note">${esc(step.criteria)}</p></section>`}
       ${submission?.feedback?`<p class="course-note">教师意见：${esc(submission.feedback)}</p>`:''}
-      <label>作品或结果<textarea class="text-field" name="response" rows="8" maxlength="12000" required
-        ${submission?.status==='pending'?'readonly':''}>${esc(submission?.response)}</textarea></label>`:
+      ${fileExercise?'':`<label>作品或结果<textarea class="text-field" name="response" rows="8" maxlength="12000" required
+        ${submission?.status==='pending'?'readonly':''}>${esc(submission?.response)}</textarea></label>`}`:
     `<p>${esc(codeBrief)}</p><label>src/lib.rs<textarea class="text-field" name="code" rows="16" spellcheck="false"
       autocapitalize="off" autocomplete="off">${esc(code??catalog.starter)}</textarea></label>`}`;
 }
@@ -286,20 +292,66 @@ function showTeacher(content,initial,perform,status) {
   let model=initial,plan=structuredClone(model.plan);
   let preview=-1,editing=true,selectedVersion,previewRemediation=false;
   let editingQuestion=false, questionId='';
-  let editingPrep=false,lessonIntent='';
+  let editingPrep=false,lessonIntent=plan.intent||'';
+  let saveTimer, pendingDraft, saveInFlight, saveMessage='',draftSaveError,undoCount=model.draftUndoCount||0;
   const prep={input:{concept:plan.steps.find(step=>step.concept)?.concept||''},model:null,tab:'input',
     candidateIds:{},activeRoles:{},selections:{},busy:false};
+  function draftStatus(message) {
+    saveMessage=message;
+    const element=content.querySelector('[data-draft-status]');
+    if(element)element.textContent=message;
+    const undo=content.querySelector('[data-draft-undo]');
+    if(undo)undo.disabled=!(undoCount||pendingDraft||saveInFlight);
+  }
+  function saveDraft(immediate=false) {
+    pendingDraft=structuredClone(plan);
+    clearTimeout(saveTimer);
+    draftStatus('草稿待保存');
+    if(immediate)return flushDraft();
+    saveTimer=setTimeout(flushDraft,450);
+  }
+  function flushDraft() {
+    clearTimeout(saveTimer);
+    if(saveInFlight)return saveInFlight;
+    if(!pendingDraft)return Promise.resolve();
+    saveInFlight=(async()=>{
+      while(pendingDraft){
+        const snapshot=pendingDraft;
+        pendingDraft=undefined;
+        draftStatus('正在保存草稿…');
+        try {
+          const keepalive=new TextEncoder().encode(JSON.stringify(snapshot)).length<60000;
+          const saved=await request('save',{plan:snapshot},{keepalive});
+          undoCount=saved.draftUndoCount||0;
+          draftSaveError=undefined;
+          draftStatus('草稿已自动保存');
+        } catch(error) {
+          draftSaveError=error;
+          if(!pendingDraft)draftStatus('草稿未保存：'+error.message);
+        }
+      }
+    })().finally(()=>{saveInFlight=undefined;draftStatus(saveMessage);});
+    return saveInFlight;
+  }
+
+  function defaultExecution(step,scope=plan.runtimeScope) {
+    if(step.kind!=='manual'||!Object.keys(model.runtimes||{}).length)return step;
+    const runtime=scope||Object.entries(model.runtimes).find(([id,{label}])=>
+      [id,label.toLowerCase()].includes(step.language?.trim().toLowerCase()))?.[0];
+    return {...step,casesMode:'program',...(runtime&&{runtime})};
+  }
+
   function readForm() {
     const form=content.querySelector('[data-course-draft]');
     if(!form || !editing)return;
     const values=new FormData(form);
-    plan={title:values.get('title'),questionId:values.get('questionId')||'',steps:plan.steps.map((step,index)=>({...step,
+    plan={title:values.get('title'),intent:lessonIntent,runtimeScope:plan.runtimeScope,questionId:values.get('questionId')||'',steps:plan.steps.map((step,index)=>({...step,
       title:values.get('title'+index),text:values.get('text'+index),language:values.get('language'+index)||'',example:values.has('example'+index),
       ...(['manual','code'].includes(step.kind)&&{knowledge:values.get('knowledge'+index)||'',
         codeExample:values.get('codeExample'+index)||''}),
       ...(step.remediation&&{remediation:Object.fromEntries(['title','text','criteria','trigger'].map(field=>
         [field,values.get('branch-'+field+index)]))}),
-      ...(step.kind==='manual'&&{criteria:values.get('criteria'+index),cases:values.get('cases'+index)||undefined,casesMode:values.get('casesMode'+index)??step.casesMode}),
+      ...(step.kind==='manual'&&{criteria:values.get('criteria'+index),cases:values.get('cases'+index)||undefined,casesMode:values.get('casesMode'+index)??(values.has('runtime'+index)?'program':step.casesMode),runtime:values.get('runtime'+index)??step.runtime}),
       ...(step.kind==='code'&&{checkId:values.get('check'+index),concept:values.get('concept'+index),starter:values.get('starter'+index)})}))};
   }
   const checkFor = step=>model.codeChecks.find(check=>check.id===(step.checkId||'loop'));
@@ -367,7 +419,7 @@ function showTeacher(content,initial,perform,status) {
       perform(async()=>{
         model=await request('save-question',{id:questionId,question});
         questionId=model.savedQuestion;
-        if(use){plan.questionId=questionId;editingQuestion=false;draw();}
+        if(use){plan.questionId=questionId;editingQuestion=false;saveDraft(true);draw();}
         else drawQuestion();
         status(use?'题目已加入课程草稿。':'题目已保存到题库。');
       },'正在保存题目…');
@@ -412,9 +464,10 @@ function showTeacher(content,initial,perform,status) {
         plan.steps.push(...roles.map(role=>{
           const task=candidate[role];
           const text=task.example?task.instructions+'\n\n示例\n'+task.example:task.instructions;
-          return {kind:'manual',role,title:task.title,text,criteria:task.acceptance};
+          return defaultExecution({kind:'manual',role,title:task.title,text,criteria:task.acceptance});
         }));
         editingPrep=false;
+        saveDraft(true);
         draw();
         status('已加入课程草稿。动手步骤的验收规则可直接编辑。');
       });
@@ -429,12 +482,38 @@ function showTeacher(content,initial,perform,status) {
       const mainTask=plan.steps[preview];
       const step=previewRemediation?{kind:'manual',...mainTask.remediation}:mainTask;
       const check=step.kind==='code'?checkFor(step):null;
+      const rustFiles=step.casesMode==='rust-files';
+      const program=step.casesMode==='program';
+      const runtime=program?model.runtimes?.[step.runtime]:undefined;
+      const running=rustFiles||program;
+      let cases=[];
+      if(running){
+        try {
+          const value=typeof step.cases==='string'?JSON.parse(step.cases):step.cases;
+          if(Array.isArray(value))cases=value.filter(item=>item&&typeof item.input==='string'&&typeof item.expected==='string');
+        }catch {}
+      }
       content.innerHTML=`<section class="panel below-body"><div class="actions">
         <button type="button" data-edit>返回编排</button><span>学生预览 · ${preview+1} / ${plan.steps.length}</span></div>
-        ${stepContent(step,catalog,step.starter||check?.starter,question,check?.brief)}
+        ${stepContent(step,catalog,step.starter||check?.starter,question,check?.brief,undefined,running)}
+        ${running?`<fieldset class="course-fieldset">
+          ${rustFileWorkbench({cases:cases.length?cases:[{name:'运行程序',input:''}],casesMode:step.casesMode,runtime},
+            (step.activity==='debug'&&step.codeExample)||runtime?.starter|| (program&&runtime?'':defaultRustSource),false,
+            `<button type="button" class="primary" data-preview-run ${(program?!runtime:!cases.length||!model.rustFiles)?'disabled':''}>编译运行</button>`)}
+          ${program&&!runtime?'<p>请回到编排选择运行语言。</p>':rustFiles&&!cases.length?'<p>请回到编排，添加至少一条验证用例。</p>':''}</fieldset>`:''}
         <div class="actions">${mainTask.remediation?`<button type="button" data-preview-branch>${previewRemediation?'返回原题':'预览未通过后的补练'}</button>`:''}
         <button type="button" data-prev ${preview===0?'disabled':''}>上一步</button>
         <button type="button" data-next ${preview+1===plan.steps.length?'disabled':''}>下一步</button></div></section>`;
+      if(running){
+        const editor=content.querySelector('#course-rust-source');
+        bindCodeEditor(editor);
+        content.querySelector('[data-preview-run]').onclick=()=>perform(async()=>{
+          const {checks}=await request(program?'preview-program':'preview-rust-files',{cases,runtime:step.runtime,reference:editor.value});
+          content.querySelector('[data-file-results]').innerHTML=rustFileResults({cases:cases.length?cases:[{name:'运行程序',input:''}],
+            casesMode:step.casesMode,fileDraft:{checks}},true);
+          status('预览运行完成。');
+        },'正在编译并运行预览代码…');
+      }
       content.querySelector('[data-edit]').onclick=()=>{editing=true;draw();};
       content.querySelector('[data-prev]').onclick=()=>{preview--;previewRemediation=false;draw();};
       const branch=content.querySelector('[data-preview-branch]');
@@ -466,7 +545,7 @@ function showTeacher(content,initial,perform,status) {
           <div class="course-card-ai-header"><h3 id="card-ai-title-${index}">AI 起草</h3>
             <button type="button" popovertarget="card-ai-${index}" popovertargetaction="hide" aria-label="关闭 AI 浮层">关闭</button></div>
           <label>编程语言（选填）<input class="text-field" name="language${index}" maxlength="40"
-            value="${esc(step.language||(step.kind==='code'?'Rust':''))}" placeholder="例如 Rust"></label>
+            value="${esc(plan.runtimeScope==='rust'?'Rust':step.language||(step.kind==='code'?'Rust':''))}" placeholder="例如 Rust" ${plan.runtimeScope==='rust'?'readonly':''}></label>
           <label>本次要求（选填）<textarea class="text-field" data-ai-brief maxlength="1200" rows="2" placeholder="知识点、学员基础或要观察的错误"></textarea></label>
           ${index?`<label>引用前面的卡片（选填）<select class="text-field" data-ai-reference>
             <option value="">无</option>${plan.steps.slice(0,index).map((prior,i)=>option(i,prior.title)).join('')}</select></label>`:''}
@@ -483,20 +562,32 @@ function showTeacher(content,initial,perform,status) {
           <details><summary>查看题目和答案</summary><p>${esc(question?.prompt||catalog.question)}</p>
           <p>标准答案为 <strong>${esc(predictionAnswer?.label)}</strong>。</p></details>`:
         step.kind==='manual'?`${aiField(index,'criteria','验收项（每行一项）',`<textarea id="field-criteria-${index}" class="text-field" name="criteria${index}" maxlength="2000" rows="3">${esc(step.criteria)}</textarea>`)}
+        ${step.casesMode&&plan.runtimeScope==='rust'?`<p>运行语言 · Rust</p>
+          <input type="hidden" name="runtime${index}" value="rust">`:
+          step.casesMode&&Object.keys(model.runtimes||{}).length?`<label>运行语言<select class="text-field" name="runtime${index}">
+            <option value="">请选择语言</option>${Object.entries(model.runtimes).map(([id,{label}])=>
+              `<option value="${id}" ${(step.casesMode==='rust-files'?'rust':step.runtime)===id?'selected':''}>${esc(label)}</option>`).join('')}
+          </select></label>`:!step.casesMode&&Object.keys(model.runtimes||{}).length?
+          `<button type="button" data-enable-online="${index}">改用在线运行</button>`:''}
         <p class="muted">学员提交作品后，教师可以标记未通过的验收项。</p>`:codeFields(step,index)}
         ${['manual','code'].includes(step.kind)&&step.role!=='transfer'&&step.origin?.role!=='transfer'?`${aiField(index,'knowledge','知识点讲解',`<textarea id="field-knowledge-${index}" class="text-field" name="knowledge${index}" maxlength="2000" rows="3">${esc(step.knowledge)}</textarea>`)}
           ${aiField(index,'codeExample',step.activity==='debug'?'待修复代码':'代码示例',`<textarea id="field-codeExample-${index}" class="text-field" name="codeExample${index}" maxlength="4000" rows="4" spellcheck="false">${esc(step.codeExample)}</textarea>`)}`:''}
-        ${step.kind==='manual'?`<details class="course-case-editor"><summary>自动核对文本输出</summary>
+        ${step.kind==='manual'?`<details class="course-case-editor"><summary>自动验收与试跑</summary>
+          ${step.casesMode&&model.rustFiles?`<div data-file-check-choice ${step.casesMode==='rust-files'||step.runtime==='rust'?'':'hidden'}>
+            <label>检查内容<select class="text-field" name="casesMode${index}" ${step.casesMode==='rust-files'||step.runtime==='rust'?'':'disabled'}>
+              <option value="program">终端输出</option>
+              <option value="rust-files" ${step.casesMode==='rust-files'?'selected':''}>生成的文件</option>
+            </select></label>
+            <p class="muted">文件验收固定读取 input.txt 并检查 output.txt。</p>
+          </div>`:''}
           <label>用例（JSON）<textarea class="text-field" name="cases${index}" rows="5"
             placeholder='[{"name":"降序","input":"2 11 20","expected":"20 11 2"}]'>${esc(typeof step.cases==='string'?step.cases:step.cases?.length?JSON.stringify(step.cases,null,2):'')}</textarea></label>
-          ${model.rustFiles?`<label>验证方式<select class="text-field" name="casesMode${index}">
-            <option value="">核对学生提交的输出</option>
-            <option value="rust-files" ${step.casesMode==='rust-files'?'selected':''}>运行 Rust 程序并检查文件</option>
-          </select></label>
-          <p class="muted">Rust 文件题从 input.txt 读取，写入 output.txt。每条用例单独运行。</p>`:''}
-          <p class="muted">教师可查看逐项结果和学生作品，再确认验收。</p>
-          <label>参考实现（Rust 源码或 JSON 输出数组）<textarea class="text-field" rows="2" data-case-reference></textarea></label>
-          <label>常见错误实现（Rust 源码或 JSON 输出数组）<textarea class="text-field" rows="2" data-case-incorrect></textarea></label>
+                    <p class="muted">教师可查看逐项结果和学生作品，再确认验收。</p>
+          ${['reference','incorrect'].map((type,i)=>`<section class="course-rust-workbench">
+            <div>${programSourceEditor('trial-'+type+'-'+index,i?'常见错误实现':'参考实现','',
+              `data-case-${type} maxlength="16000"`,10)}</div>
+            <section><h3>运行结果</h3><div data-trial-results="${type}"></div></section>
+          </section>`).join('')}
           <button type="button" data-case-trial="${index}">试验核对逻辑</button>
           <p data-case-result role="status"></p></details>`:''}
         </details>
@@ -514,7 +605,9 @@ function showTeacher(content,initial,perform,status) {
         <button type="button" data-remove="${index}">移除步骤</button></div></li>`).join('')}<li class="course-drop-end" data-drop-step="${plan.steps.length}">拖到这里，添加在主线末尾</li></ol>
       </section>
       <div class="actions">
-        <button type="button" data-preview ${plan.steps.length?'':'disabled'}>学生预览</button><button type="submit" value="save">保存草稿</button>
+        <button type="button" data-preview ${plan.steps.length?'':'disabled'}>学生预览</button><button type="submit" value="save" formnovalidate>立即保存</button>
+        <button type="button" data-draft-undo ${undoCount||pendingDraft||saveInFlight?'':'disabled'}>撤销上一步</button>
+        <span data-draft-status role="status">${esc(saveMessage)}</span>
         <button class="primary" type="submit" value="publish">发布课程</button></div>
     </fieldset></form></section>
     <section class="panel below-body"><h2>已发布课程</h2>
@@ -554,7 +647,17 @@ function showTeacher(content,initial,perform,status) {
     const form=content.querySelector('[data-course-draft]');
     const lessonInput=form.querySelector('[data-lesson-intent]');
     const lessonPreview=form.querySelector('[data-lesson-preview]');
-    lessonInput.oninput=()=>{lessonIntent=lessonInput.value;};
+    form.addEventListener('input',event=>{
+      if(event.target===lessonInput)lessonIntent=lessonInput.value;
+      if(event.target!==lessonInput&&!event.target.name)return;
+      readForm();
+      saveDraft();
+    });
+    form.addEventListener('change',event=>{
+      if(!event.target.name)return;
+      readForm();
+      saveDraft(true);
+    });
     form.querySelector('[data-lesson-generate]').onclick=()=>{
       lessonIntent=lessonInput.value.trim();
       if(!lessonIntent){status('请先写一段教学意图。');lessonInput.focus();return;}
@@ -575,7 +678,8 @@ function showTeacher(content,initial,perform,status) {
         lessonPreview.querySelector('[data-lesson-discard]').onclick=()=>lessonPreview.replaceChildren();
         lessonPreview.querySelector('[data-lesson-use]').onclick=()=>{
           if(plan.steps.length&&!window.confirm('采用这份草稿会替换当前画布内容。请先保存需要保留的课程。继续？'))return;
-          plan=structuredClone(draft.plan);
+          plan={...structuredClone(draft.plan),intent:lessonIntent,steps:draft.plan.steps.map(step=>defaultExecution(step,draft.plan.runtimeScope))};
+          saveDraft(true);
           draw();
           content.querySelector('[data-course-draft] [name="title"]')?.focus();
           status('已填入画布。请核对并编辑后再保存或发布。');
@@ -583,23 +687,48 @@ function showTeacher(content,initial,perform,status) {
         status('整课草稿已生成，请核对后采用。');
       },'正在整理教学意图并起草课程…');
     };
+    plan.steps.forEach((step,index)=>{
+      const picker=form.elements.namedItem('runtime'+index);
+      if(!picker||picker.type==='hidden')return;
+      picker.onchange=()=>{
+        // Restore the language's default check without moving focus or redrawing the card.
+        const check=form.elements.namedItem('casesMode'+index);
+        if(check){
+          const files=picker.value==='rust';
+          check.disabled=!files;
+          check.closest('[data-file-check-choice]').hidden=!files;
+          if(!files)check.value='program';
+        }
+        const language=form.elements.namedItem('language'+index);
+        if(language)language.value=model.runtimes[picker.value]?.label||'';
+      };
+    });
+    form.querySelectorAll('textarea[data-case-reference],textarea[data-case-incorrect],textarea[data-trial-code],textarea[name^="starter"],textarea[name^="codeExample"]')
+      .forEach(bindCodeEditor);
     form.querySelectorAll('[data-case-trial]').forEach(button=>{
       button.onclick=()=>{
         const editor=button.closest('.course-case-editor');
         const result=editor.querySelector('[data-case-result]');
         const index=button.dataset.caseTrial;
-        const rust=form.elements.namedItem('casesMode'+index)?.value==='rust-files';
+        const mode=plan.steps[index].casesMode;
+        const runtime=form.elements.namedItem('runtime'+index)?.value;
+        const online=['rust-files','program'].includes(mode);
         let reference=editor.querySelector('[data-case-reference]').value;
         let incorrect=editor.querySelector('[data-case-incorrect]').value;
+        const rawCases=form.elements.namedItem('cases'+index).value;
+        let cases;
         try{
-          if(!rust){reference=JSON.parse(reference);incorrect=JSON.parse(incorrect);}
-        }catch {result.textContent='请把两组实际输出填写为 JSON 字符串数组。';return;}
-        const cases=form.elements.namedItem('cases'+button.dataset.caseTrial).value;
+          cases=JSON.parse(rawCases||'[]');
+          if(!online){reference=JSON.parse(reference);incorrect=JSON.parse(incorrect);}
+        }catch {result.textContent='请检查用例格式。文本核对模式下，两组实际输出也须是 JSON 字符串数组。';return;}
+        const action=mode==='rust-files'?'trial-rust-files':mode==='program'?'trial-program':'trial-cases';
         perform(async()=>{
-          const run=await request(rust?'trial-rust-files':'trial-cases',{cases,reference,incorrect});
-          const summary=checks=>checks.map(check=>check.name+' '+(check.reason||(check.passed?'匹配':'不匹配'))).join('；');
-          result.textContent=(run.verified?'核对通过。':'请调整用例或检查实际输出。')+
-            '参考实现：'+summary(run.reference)+'。常见错误：'+summary(run.incorrect)+'。';
+          const run=await request(action,{cases,runtime,reference,incorrect});
+          const assignment={cases,casesMode:mode};
+          for(const type of ['reference','incorrect']){
+            editor.querySelector('[data-trial-results="'+type+'"]').innerHTML=rustFileResults({...assignment,fileDraft:{checks:run[type]}});
+          }
+          result.textContent=run.verified?'参考实现全部通过，且至少一项用例识别了常见错误。':'请核对参考实现或补上能识别常见错误的用例。';
           status('');
         },'正在核对验证用例…');
       };
@@ -623,7 +752,9 @@ function showTeacher(content,initial,perform,status) {
         perform(async()=>{
           const response=await request(action,{version});
           if(action==='edit-version'){
+            await flushDraft();
             plan=structuredClone(response.plan);
+            lessonIntent=plan.intent||'';
             draw();
             content.querySelector('[data-course-draft] [name="title"]')?.focus();
             status('已载入第 '+version+' 版。修改后可发布新版本。');
@@ -672,9 +803,9 @@ function showTeacher(content,initial,perform,status) {
     function addStep(kind,index) {
       if(plan.steps.length>=8||kind==='predict'&&plan.steps.some(step=>step.kind==='predict'))return;
       const transfer=kind==='transfer',debug=kind==='debug';
-      plan.steps.splice(index,0,{kind:transfer||debug?'manual':kind,
+      plan.steps.splice(index,0,defaultExecution({kind:transfer||debug?'manual':kind,
         title:transfer?'独立变式':debug?'改错':kind==='read'?'知识点讲解':kindNames[kind],text:'',
-        ...(transfer&&{role:'transfer'}),...(debug&&{activity:'debug'})});
+        ...(transfer&&{role:'transfer'}),...(debug&&{activity:'debug'})}));
     }
     plan.steps.forEach((step,index)=>{
       if(!step.remediation)return;
@@ -723,6 +854,7 @@ function showTeacher(content,initial,perform,status) {
               perform(async()=>{
                 model=await request('save-question',{question:value});
                 plan.questionId=model.savedQuestion;
+                saveDraft(true);
                 draw();
                 const picker=content.querySelector('[name="questionId"]');
                 if(picker){picker.closest('details').open=true;picker.focus();}
@@ -764,6 +896,7 @@ function showTeacher(content,initial,perform,status) {
         plan.steps.splice(index-(drag.index<index?1:0),0,step);
       }
       drag=undefined;
+      saveDraft(true);
       draw();
     };
     form.onclick=event=>{
@@ -783,6 +916,21 @@ function showTeacher(content,initial,perform,status) {
         return;
       }
       readForm();
+      if(button.hasAttribute('data-draft-undo')){
+        perform(async()=>{
+          await flushDraft();
+          if(draftSaveError)throw new Error('当前修改尚未保存，请重试保存后再撤销。');
+          model=await request('undo-draft');
+          plan=structuredClone(model.plan);
+          lessonIntent=plan.intent||'';
+          undoCount=model.draftUndoCount||0;
+          draftStatus('已撤销上一步，草稿已保存');
+          draw();
+          content.querySelector('[data-draft-undo]:not(:disabled)')?.focus();
+          status('');
+        },'正在恢复上一步…');
+        return;
+      }
       if(button.hasAttribute('data-prep')){
         perform(async()=>{
           const model=await request('prep');
@@ -800,6 +948,10 @@ function showTeacher(content,initial,perform,status) {
       }
       if(button.hasAttribute('data-preview')){editing=false;preview=0;previewRemediation=false;}
       if(button.dataset.add)addStep(button.dataset.add,plan.steps.length);
+      if(button.hasAttribute('data-enable-online')){
+        const index=Number(button.dataset.enableOnline);
+        plan.steps[index]=defaultExecution(plan.steps[index]);
+      }
       if(button.hasAttribute('data-add-branch')){
         const step=plan.steps[Number(button.dataset.addBranch)];
         step.remediation={title:'补练',text:'',criteria:'',trigger:(step.criteria||'').split('\n').map(line=>line.trim()).filter(Boolean)[0]||''};
@@ -810,23 +962,69 @@ function showTeacher(content,initial,perform,status) {
         const index=Number(button.dataset.index),target=index+Number(button.dataset.shift);
         [plan.steps[index],plan.steps[target]]=[plan.steps[target],plan.steps[index]];
       }
+      if(button.matches('[data-add],[data-enable-online],[data-add-branch],[data-remove-branch],[data-remove],[data-shift]'))saveDraft(true);
       draw();
     };
     form.onsubmit=event=>{
       event.preventDefault();
       readForm();
-      const action=event.submitter?.value||'save';
+      if(event.submitter?.value!=='publish'){saveDraft(true);return;}
       perform(async()=>{
-        model=await request(action,{plan});
+        await flushDraft();
+        model=await request('publish',{plan});
+        undoCount=model.draftUndoCount||0;
         plan=structuredClone(model.plan);
-        if(action==='publish')selectedVersion=undefined;
+        selectedVersion=undefined;
+        draftStatus('草稿已保存');
         draw();
-        status(action==='publish'?'课程已发布。可在「已发布课程」分配给学员。':'草稿已保存。');
-      },'正在保存…');
+        status('课程已发布。可在「已发布课程」分配给学员。');
+      },'正在发布…');
     };
     drawAssignments();
   }
+  window.addEventListener('pagehide',()=>{if(content.isConnected)flushDraft();},{once:true});
   draw();
+}
+
+const defaultRustSource='fn main() {\n    \n}';
+function programSourceEditor(id,label,source,attributes,rows=18) {
+  return `<label for="${id}">${esc(label)}</label>
+    <textarea id="${id}" class="text-field" rows="${rows}" spellcheck="false" ${attributes}>${esc(source)}</textarea>`;
+}
+
+function rustFileWorkbench(assignment,source,pending,actions) {
+  return `<div class="course-rust-workbench">
+    <div class="course-workbench-editor">
+      ${assignment.coachAvailable?`<button type="button" class="course-editor-coach" popovertarget="course-editor-coach">✦ AI 提示</button>
+        <section id="course-editor-coach" class="course-card-ai" popover aria-labelledby="course-editor-coach-title">
+          <div class="course-card-ai-header"><h3 id="course-editor-coach-title">编程助手</h3>
+            <button type="button" popovertarget="course-editor-coach" popovertargetaction="hide">关闭</button></div>
+          <p class="muted">请求提示会发送当前题面、代码和匹配的最近失败结果。</p>
+          <div class="actions"><button type="button" data-coach-plan>拆解任务</button>
+            <button type="button" data-coach-scaffold>查看代码骨架</button></div>
+          <ol data-coach-steps aria-live="polite"></ol>
+          <div data-coach-scaffold-result aria-live="polite"></div>
+        </section>`:''}
+      ${programSourceEditor('course-rust-source',assignment.runtime?.filename||'main.rs',source,
+      `name="response" maxlength="12000" required ${pending?'readonly':''}`)}
+      ${actions?`<div class="actions">${actions}</div>`:''}</div>
+    <section class="course-workbench-results"><h3>输入、输出与验收</h3>
+      <div data-file-results aria-live="polite">${rustFileResults(assignment,true)}</div></section>
+  </div>`;
+}
+
+function rustFileResults(assignment,workbench=false) {
+  const checks=assignment.submission?.status==='pending'?assignment.submission.checks:assignment.fileDraft?.checks;
+  return assignment.cases.map((item,index)=>{
+    const check=checks?.[index];
+    return `<details ${workbench&&(index===0||check&&!check.passed)?'open':check&&!check.passed?'open':''}><summary>${esc(item.name)}${check?
+      ` <span class="course-run-state ${check.passed?'is-passed':'is-failed'}">${esc(check.reason)}</span>`:''}</summary>
+      <p>${assignment.casesMode==='program'?'标准输入':'输入 · input.txt'}</p><pre class="pi-log">${esc(item.input)}</pre>
+      ${workbench||check?.actual!==undefined?`<p>${assignment.casesMode==='program'?'实际标准输出':'实际输出 · output.txt'}</p>
+        ${check?.actual!==undefined?`<pre class="pi-log">${esc(check.actual)}</pre>`:
+          `<p class="muted">${check?'这次运行没有可显示的输出。':'编译运行后显示。'}</p>`}`:''}
+      ${check?.diagnostic?`<p>编译诊断</p><pre class="pi-log">${esc(check.diagnostic)}</pre>`:''}</details>`;
+  }).join('');
 }
 
 function showStudent(content,model,perform,status) {
@@ -842,22 +1040,82 @@ function showStudent(content,model,perform,status) {
     }
     const {plan,index,result}=assignment;
     const step=plan.steps[index];
+    const rustFiles=assignment.casesMode==='rust-files';
+    const running=rustFiles||assignment.casesMode==='program';
+    const pending=assignment.submission?.status==='pending';
     content.innerHTML=`<section class="panel below-body"><div class="actions"><a href="/?view=courses">返回我的课程</a>
       <span>${esc(plan.title)} · 第 ${assignment.version} 版${step?` · ${index+1} / ${plan.steps.length}`:''}</span></div>
       ${assignment.inRemediation?'<p class="muted">当前补练 · 通过后回到原题</p>':''}
-      ${step?`<form><fieldset class="course-fieldset">${stepContent(step,model.catalog,assignment.code,assignment.question,assignment.codeBrief,assignment.submission)}
-        ${assignment.casesMode==='rust-files'?'<p>请粘贴完整 Rust 源码。程序从 input.txt 读取，写入 output.txt。</p>':''}
-        ${assignment.cases?.map((item,i)=>`<label>${esc(item.name)}<span class="course-note">输入\n${esc(item.input)}</span>
-          ${assignment.casesMode==='rust-files'?'':`<textarea class="text-field" name="output" maxlength="3000" rows="2" ${assignment.submission?.status==='pending'?'readonly':''}>${esc(assignment.submission?.outputs?.[i])}</textarea>`}
-          ${assignment.submission?.checks?.[i]?`<span>${esc(assignment.submission.checks[i].reason||(assignment.submission.checks[i].passed?'输出匹配':'输出不匹配'))}</span>`:''}</label>`).join('')||''}
-        <div class="actions"><button type="submit" class="primary" ${assignment.submission?.status==='pending'?'disabled':''} value="${assignment.casesMode==='rust-files'?'run-rust-files':step.kind==='code'?'run':step.kind}">${{read:'下一步',predict:'检查预测',code:'验收代码',manual:assignment.submission?.status==='pending'?'等待教师核对':assignment.casesMode==='rust-files'?'运行并提交验收':'提交教师验收'}[step.kind]}</button>
-        ${step.kind==='code'?'<button type="submit" value="save-code">保存代码草稿</button>':''}</div>
+      ${step?`<form><fieldset class="course-fieldset">${stepContent(step,model.catalog,assignment.code,assignment.question,assignment.codeBrief,assignment.submission,running)}
+        ${running?rustFileWorkbench(assignment,pending?assignment.submission.response:
+          assignment.fileDraft?.response??assignment.submission?.response??(step.activity==='debug'&&step.codeExample?step.codeExample:
+            assignment.runtime?.starter??defaultRustSource),pending,
+          pending?'<span>等待教师核对</span>':`<button type="submit" class="primary" value="try-rust-files">编译运行</button>
+            <button type="submit" value="save-rust-files" formnovalidate>保存代码</button>
+            <button type="submit" value="run-rust-files">提交教师验收</button>`):
+        assignment.cases?.map((item,i)=>`<label>${esc(item.name)}<span class="course-note">输入\n${esc(item.input)}</span>
+          <textarea class="text-field" name="output" maxlength="3000" rows="2" ${pending?'readonly':''}>${esc(assignment.submission?.outputs?.[i])}</textarea>
+          ${assignment.submission?.checks?.[i]?`<span>${assignment.submission.checks[i].passed?'输出匹配':'输出不匹配'}</span>`:''}</label>`).join('')||''}
+        ${running?'':`<div class="actions"><button type="submit" class="primary" ${pending?'disabled':''}
+          value="${step.kind==='code'?'run':step.kind}">${{read:'下一步',predict:'检查预测',code:'验收代码',
+          manual:pending?'等待教师核对':'提交教师验收'}[step.kind]}</button>
+          ${step.kind==='code'?'<button type="submit" value="save-code">保存代码草稿</button>':''}</div>`}
       </fieldset></form>`:'<h2 tabindex="-1">本课已完成</h2>'}
       ${(!step||step.kind==='code')?codeResultMarkup(result):''}
       ${!step?'<a href="/?view=rust-pi">查看 Rust 路线与独立练习</a>':''}</section>`;
     if(focus)content.querySelector('h2')?.focus();
     const form=content.querySelector('form');
     if(!form)return;
+    if(running&&!pending){
+      const editor=form.elements.response;
+      const codeEditor=bindCodeEditor(editor);
+      const coach=form.querySelector('#course-editor-coach');
+      if(coach){
+        const ask=(mode,step)=>request('coach-program',{id:assignment.id,revision:assignment.revision,mode,step,code:editor.value});
+        const list=coach.querySelector('[data-coach-steps]');
+        coach.querySelector('[data-coach-plan]').onclick=()=>perform(async()=>{
+          const {steps}=await ask('plan');
+          list.replaceChildren(...steps.map(step=>{
+            const row=document.createElement('li');
+            const button=document.createElement('button');
+            const hint=document.createElement('p');
+            button.type='button';
+            button.textContent=step;
+            hint.className='course-note';
+            row.append(button,hint);
+            button.onclick=()=>perform(async()=>{
+              const response=await ask('step',step);
+              hint.textContent=response.hint;
+              if(response.line){
+                const locate=document.createElement('button');
+                locate.type='button';
+                locate.textContent='查看第 '+response.line+' 行';
+                locate.onclick=()=>{coach.hidePopover();codeEditor.locate(response.line);};
+                hint.append(' ',locate);
+              }
+              status('');
+            },'正在请求这一步的提示…');
+            return row;
+          }));
+          status('');
+        },'正在拆解任务…');
+        coach.querySelector('[data-coach-scaffold]').onclick=()=>perform(async()=>{
+          const {scaffold}=await ask('scaffold');
+          const result=coach.querySelector('[data-coach-scaffold-result]');
+          const heading=document.createElement('h4');
+          heading.textContent='代码骨架';
+          const snippet=document.createElement('pre');
+          snippet.className='pi-log';
+          snippet.textContent=scaffold;
+          result.replaceChildren(heading,snippet);
+          status('');
+        },'正在生成带 TODO 的代码骨架…');
+      }
+      editor.addEventListener('input',()=>{
+        const results=content.querySelector('[data-file-results]');
+        if(assignment.fileDraft?.checks)results.innerHTML=rustFileResults({...assignment,fileDraft:undefined},true);
+      });
+    }
     form.onsubmit=event=>{
       event.preventDefault();
       const action=event.submitter?.value;
@@ -865,9 +1123,14 @@ function showStudent(content,model,perform,status) {
       const values=new FormData(form);
       const fields=Object.fromEntries(values);
       delete fields.output;
-      if(assignment.cases?.length&&assignment.casesMode!=='rust-files')fields.outputs=values.getAll('output');
+      if(assignment.cases?.length&&!running)fields.outputs=values.getAll('output');
       perform(async()=>{
         assignment=await request(action,{id:assignment.id,revision:assignment.revision,...fields});
+        if(['try-rust-files','save-rust-files'].includes(action)){
+          content.querySelector('[data-file-results]').innerHTML=rustFileResults(assignment,true);
+          status(action==='try-rust-files'?'运行完成。':'代码已保存。');
+          return;
+        }
         if(assignment.correct===false){status(assignment.feedback);return;}
         if(assignment.index!==index&&action!=='read'){
           const button=document.createElement('button');
@@ -883,7 +1146,7 @@ function showStudent(content,model,perform,status) {
         }
         draw(action!=='save-code' && action!=='run' || assignment.index!==index);
         status(action==='save-code'?'代码草稿已保存。':['manual','run-rust-files'].includes(action)?'已提交，等待教师核对。':'');
-      },action==='run'?'正在编译并验收代码…':'');
+      },['run','try-rust-files','run-rust-files'].includes(action)?'正在编译并运行代码…':'');
     };
   }
   draw();

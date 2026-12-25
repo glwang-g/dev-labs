@@ -412,7 +412,7 @@ test('registered course publication snapshots a plan and checks only the current
   await study('coach-program',{id:independentId,revision:independentTask.revision,mode:'plan',code:''},403);
 
 
-  const modules=[{id:'files',title:'读取文件'},{id:'sort',title:'稳定排序'}];
+  const modules=[{id:'files',title:'读取文件',intent:'用 Rust 读取文件'},{id:'sort',title:'稳定排序',intent:'按分数降序'}];
   const grouped={title:'Rust 文件处理',modules,steps:[
     {kind:'manual',moduleId:'sort',title:'稳定排序',text:'排序并写入文件',criteria:'同分保留顺序'},
     {kind:'manual',moduleId:'files',title:'读取记录',text:'读取文件',criteria:'得到记录'}

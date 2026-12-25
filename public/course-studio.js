@@ -351,9 +351,12 @@ function showCourseRoutes(content,initial,perform,status,update,back) {
           <button type="button" data-route-shift="-1" data-index="${index}" ${index===0?'disabled':''}>前移</button>
           <button type="button" data-route-shift="1" data-index="${index}" ${index===editing.versions.length-1?'disabled':''}>后移</button>
           <button type="button" data-route-unlink="${index}">从路线移除</button></div></li>`).join('')}</ol>
-        <div class="actions"><label>添加已发布课程<select class="text-field" name="course" ${choices.length&&editing.versions.length<20?'':'disabled'}>
-          <option value="">选择课程</option>${choices.map(item=>option(item.number,courseLabel(item.number))).join('')}</select></label>
-          <button type="button" data-route-add ${choices.length&&editing.versions.length<20?'':'disabled'}>添加课程</button></div>
+        ${editing.versions.length>=20?'<p role="status">这条路线已达到 20 门课程上限。移除一门后可以继续添加。</p>':
+          choices.length?`<div class="actions"><label>添加已发布课程<select class="text-field" name="course">
+            <option value="">选择课程</option>${choices.map(item=>option(item.number,courseLabel(item.number))).join('')}</select></label>
+            <button type="button" data-route-add>添加课程</button></div>`:
+          versions.length?'<p role="status">所有可选的已发布课程都已加入这条路线。</p>':
+          '<p role="status">还没有已发布的课程。可以先保存路线，发布课程后再回来添加。</p>'}
         <div class="actions"><button type="submit" class="primary">保存路线</button><button type="button" data-route-cancel>取消</button></div>
       </fieldset></form>`:''}
       ${routes.length?`<ul class="course-steps">${routes.map(route=>`<li>
@@ -428,16 +431,16 @@ function showCourseRoutes(content,initial,perform,status,update,back) {
 function withModules(plan) {
   if(plan.modules) return structuredClone(plan);
   const id='module-initial';
-  return {...structuredClone(plan),modules:[{id,title:'模块 1'}],
+  return {...structuredClone(plan),modules:[{id,title:'模块 1',...(plan.intent&&{intent:plan.intent})}],
     steps:plan.steps.map(step=>({...step,moduleId:id}))};
 }
 
 function showTeacher(content,initial,perform,status) {
   let model=initial,plan=withModules(model.hasDraft===false?{title:'',steps:[]}:model.plan);
   let preview=-1,editing=true,selectedVersion,previewRemediation=false,activeStep=0,activeModule=plan.modules[0]?.id;
-  let editingRoutes=false;
+  let editingRoutes=false,editingStep=false;
   let editingQuestion=false, questionId='';
-  let editingPrep=false,lessonIntent=plan.intent||'';
+  let editingPrep=false;
   let saveTimer, pendingDraft, saveInFlight, saveMessage='',draftSaveError,undoCount=model.draftUndoCount||0;
   const prep={input:{concept:plan.steps.find(step=>step.concept)?.concept||''},model:null,tab:'input',
     candidateIds:{},activeRoles:{},selections:{},busy:false};
@@ -500,7 +503,8 @@ function showTeacher(content,initial,perform,status) {
     if(!form || !editing)return;
     const values=new FormData(form);
     plan={...plan,title:values.get('title'),modules:plan.modules.map(module=>({
-      ...module,title:module.id===activeModule?values.get('moduleTitle')??module.title:module.title})),intent:lessonIntent,runtimeScope:plan.runtimeScope,questionId:values.get('questionId')||'',steps:plan.steps.map((step,index)=>({...step,
+      ...module,...(module.id===activeModule&&{title:values.get('moduleTitle')??module.title,
+        intent:values.get('moduleIntent')??module.intent})})),questionId:values.get('questionId')||'',steps:plan.steps.map((step,index)=>({...step,
       ...(step.kind==='manual'&&{starter:values.get('taskStarter'+index)||'',
         reference:values.get('reference'+index)||'',incorrect:values.get('incorrect'+index)||''}),
       title:values.get('title'+index),text:values.get('text'+index),language:values.get('language'+index)||'',example:values.has('example'+index),
@@ -617,6 +621,7 @@ function showTeacher(content,initial,perform,status) {
     if(!indices.includes(activeStep))activeStep=indices[0]??-1;
     const activeModuleIndex=plan.modules.findIndex(module=>module.id===activeModule);
     const currentModule=plan.modules[activeModuleIndex];
+    if(activeStep<0)editingStep=false;
     const materials=model.materials??[];
     const reusable=materials.filter(item=>item.kind==='module'?plan.modules.length<8:currentModule&&indices.length<8);
     const end=indices.length?indices.at(-1)+1:plan.modules.slice(0,activeModuleIndex)
@@ -664,7 +669,7 @@ function showTeacher(content,initial,perform,status) {
         }catch {}
       }
       content.innerHTML=`<section class="panel below-body"><div class="actions">
-        <button type="button" data-edit>返回编排</button><span>${esc(plan.modules.find(module=>module.id===mainTask.moduleId)?.title)} · 学生预览 · ${preview+1} / ${plan.steps.length}</span></div>
+        <button type="button" data-edit>返回题目</button><span>${esc(plan.modules.find(module=>module.id===mainTask.moduleId)?.title)} · 学生预览 · ${preview+1} / ${plan.steps.length}</span></div>
         ${stepContent(step,catalog,step.starter||check?.starter,question,check?.brief,undefined,running)}
         ${running?`<fieldset class="course-fieldset">
           ${rustFileWorkbench({cases:cases.length?cases:[{name:'运行程序',input:''}],casesMode:step.casesMode,runtime},
@@ -692,21 +697,35 @@ function showTeacher(content,initial,perform,status) {
       content.querySelector('[data-next]').onclick=()=>{preview++;previewRemediation=false;draw();};
       return;
     }
-    const toolbar=`<div class="actions">
-        <button type="button" data-preview ${plan.steps.length?'':'disabled'}>学生预览</button><button type="submit" value="save" formnovalidate>立即保存</button>
-        <button type="button" data-draft-undo ${undoCount||pendingDraft||saveInFlight?'':'disabled'}>撤销上一步</button>
-        <span data-draft-status role="status">${esc(saveMessage)}</span>
-        <button class="primary" type="submit" value="publish">发布课程</button><button type="button" data-open-routes>学习路线</button><button type="button" data-new-course>新建课程</button></div>`;
+    const saveStatus=`<span data-draft-status role="status">${esc(saveMessage)}</span>`;
+    const moduleComposer=`<section class="course-lesson-draft" aria-label="模块教学意图">
+      <div class="course-ai-composer">
+        <label for="course-lesson-intent">教学意图</label>
+        <span class="course-ai-run">
+          <button type="button" data-lesson-generate aria-label="AI 辅助编排"><span aria-hidden="true">▶</span></button>
+          <span class="course-ai-run-tip" aria-hidden="true">AI 辅助编排</span>
+        </span>
+      </div>
+      <textarea id="course-lesson-intent" class="text-field" name="moduleIntent" data-lesson-intent maxlength="4000" rows="2"
+        placeholder="例如：让学生用 Rust 读取记录文件，按指定字段降序排序，再把结果写到目标文件。">${esc(currentModule?.intent)}</textarea>
+      <div data-lesson-preview aria-live="polite"></div>
+    </section>`;
     content.innerHTML=`<section class="panel below-body"><form data-course-draft novalidate><fieldset class="course-fieldset">
-      ${toolbar}
-      <section class="course-lesson-draft" aria-labelledby="course-lesson-draft-title"><h2 id="course-lesson-draft-title">AI 辅助起草模块</h2>
-        <div class="course-ai-composer"><label>教学意图<textarea class="text-field" data-lesson-intent maxlength="4000" rows="2"
-          placeholder="例如：让学生用 Rust 读取记录文件，按指定字段降序排序，再把结果写到目标文件。">${esc(lessonIntent)}</textarea></label>
-        <button type="button" data-lesson-generate>生成模块预览</button></div>
-        <div data-lesson-preview aria-live="polite"></div>
-      </section>
-      <div class="actions"><button type="button" data-edit-question>打开题目编辑器</button>
-        <button type="button" data-prep>AI 起草一组题</button></div>
+      <div class="course-editor-toolbar" ${editingStep?'':'hidden'}>
+        <button type="button" data-back-outline>← 返回课程</button>
+        <div><p class="muted">${esc(plan.title||'未命名课程')} / ${esc(currentModule?.title||'未命名模块')}</p>
+        <h2 tabindex="-1" data-question-heading>${esc(plan.steps[activeStep]?.title||'未命名题目')}</h2></div>
+        <button type="button" class="primary" data-preview>学生预览</button>
+        ${editingStep?saveStatus:''}
+      </div>
+      <div class="course-outline" ${editingStep?'hidden':''}>
+      <div class="actions course-outline-actions">
+        <button class="primary" type="submit" value="publish">发布课程</button>
+        <button type="button" data-open-routes>学习路线</button>
+        <button type="button" data-new-course>新建课程</button>
+        <button type="button" data-draft-undo ${undoCount||pendingDraft||saveInFlight?'':'disabled'}>撤销上一步</button>
+        ${editingStep?'':saveStatus}
+      </div>
       <label>课程名称<input class="text-field" name="title" value="${esc(plan.title)}" maxlength="100" required></label>
       <section class="course-canvas" aria-label="课程编排工作区">
       <nav class="course-step-tabs" aria-label="课程模块">
@@ -722,9 +741,10 @@ function showTeacher(content,initial,perform,status) {
           <button type="button" data-save-module ${!indices.length?'disabled':''}>模块存入素材库</button>
           <button type="button" data-remove-module ${indices.length?'disabled':''}>移除空模块</button>
         </div></div>`:''}
-      <nav class="course-step-tabs" aria-label="模块题目">${indices.map(index=>`<div data-drop-step="${index}" class="course-step-tab">
+      ${currentModule?moduleComposer:''}
+      <nav class="course-question-list" aria-label="模块题目">${indices.map(index=>`<div data-drop-step="${index}" class="course-step-tab">
         <button class="course-grip" type="button" draggable="true" data-drag-step="${index}" aria-label="拖动题目">↕</button>
-        <button type="button" data-open-step="${index}" aria-pressed="${index===activeStep}" aria-controls="course-step-${index}">${esc(plan.steps[index].title||kindNames[plan.steps[index].kind])}</button>
+        <button type="button" data-open-step="${index}"><span>${esc(plan.steps[index].title||kindNames[plan.steps[index].kind])}</span><span aria-hidden="true">打开 →</span></button>
         </div>`).join('')}${indices.length?`<span class="course-tab-drop-end" data-drop-step="${end}">末尾</span>`:''}
         <button type="button" data-add draggable="true" ${!currentModule||indices.length>=8?'disabled':''}>＋ 添加题目</button>
       </nav>
@@ -733,10 +753,11 @@ function showTeacher(content,initial,perform,status) {
           <span>${item.kind==='module'?'模块 · '+item.count+' 题':'题目'}</span>
           <button type="button" data-insert-material="${esc(item.id)}">${item.kind==='module'?'加入课程':'加入当前模块'}</button>
         </li>`).join('')}</ul>`:'<p>可先编写题目，再把题目或整个模块存入素材库。</p>'}</details>
-      <ol class="course-steps course-canvas-track" data-drop-step="${end}">${plan.steps.map((step,index)=>`<li id="course-step-${index}" data-course-step="${index}" ${index!==activeStep?'hidden':''}>
-        <div class="course-step-heading">
-          <strong>${step.kind==='manual'&&!step.role&&!step.activity?'':(step.role==='transfer'?'独立变式':step.activity==='debug'?'改错':kindNames[step.kind])+' · '}${esc(step.title)}</strong>
-        </div>
+      <details class="course-outline-tools"><summary>更多备课工具</summary><div class="actions">
+        <button type="button" data-edit-question>打开预测题编辑器</button>
+        <button type="button" data-prep ${currentModule?'':'disabled'}>AI 起草一组题</button></div></details>
+      </section></div>
+      <ol class="course-steps course-canvas-track" ${editingStep?'':'hidden'}>${plan.steps.map((step,index)=>`<li id="course-step-${index}" data-course-step="${index}" ${index!==activeStep?'hidden':''}>
         <section id="card-ai-${index}" class="course-card-ai" popover data-card-ai="${index}" aria-labelledby="card-ai-title-${index}">
           <div class="course-card-ai-header"><h3 id="card-ai-title-${index}">AI 起草</h3>
             <button type="button" popovertarget="card-ai-${index}" popovertargetaction="hide" aria-label="关闭 AI 浮层">关闭</button></div>
@@ -809,8 +830,8 @@ function showTeacher(content,initial,perform,status) {
           ${plan.modules.filter(module=>module.id!==step.moduleId&&moduleSteps(module.id).length<8).map(module=>option(module.id,module.title||'未命名模块')).join('')}</select></label>`:''}
         <button type="button" data-save-material="${index}">题目存入素材库</button>
         <button type="button" data-remove="${index}">移除题目</button></div></li>`).join('')}</ol>
-      </section>
     </fieldset></form></section>
+    <div class="course-management" ${editingStep?'hidden':''}>
     <section class="panel below-body"><h2>已发布课程</h2>
       ${published.length?`<ul class="course-steps">${published.map(item=>`<li>
         <h3>${esc(item.title)} <span class="muted">第 ${item.number} 版 · ${item.moduleCount} 模块</span></h3>
@@ -845,20 +866,21 @@ function showTeacher(content,initial,perform,status) {
       </form>`).join('')}</section>`:''}
     <section class="panel below-body"><h2>学员进度</h2>${progress.length?progress.map(item=>`<p>
       <strong>${esc(learners.find(student=>student.id===item.student)?.name)}</strong> · ${esc(item.title)} · 第 ${item.version} 版 ·
-      ${item.done}/${item.total} 步 ${item.next?'· '+esc(item.next):'· 已完成'}</p>`).join(''):'<p>课程分配后可在这里查看进度。</p>'}</section>`;
+      ${item.done}/${item.total} 步 ${item.next?'· '+esc(item.next):'· 已完成'}</p>`).join(''):'<p>课程分配后可在这里查看进度。</p>'}</section></div>`;
     const form=content.querySelector('[data-course-draft]');
     form.querySelectorAll('[data-open-step]').forEach(button=>{
       button.onclick=()=>{
+        readForm();
         activeStep=Number(button.dataset.openStep);
-        form.querySelectorAll('[data-open-step]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
-        form.querySelectorAll('[data-course-step]').forEach(item=>{item.hidden=Number(item.dataset.courseStep)!==activeStep;});
+        editingStep=true;
+        draw();
+        content.querySelector('[data-question-heading]').focus();
       };
     });
     const lessonInput=form.querySelector('[data-lesson-intent]');
     const lessonPreview=form.querySelector('[data-lesson-preview]');
     form.addEventListener('input',event=>{
-      if(event.target===lessonInput)lessonIntent=lessonInput.value;
-      if(event.target!==lessonInput&&!event.target.name)return;
+      if(!event.target.name)return;
       if(event.target.name==='moduleTitle'){
         const selected=form.querySelector('[data-open-module][aria-pressed="true"]');
         if(selected)selected.textContent=event.target.value||'未命名模块';
@@ -866,7 +888,9 @@ function showTeacher(content,initial,perform,status) {
       const titleIndex=/^title(\d+)$/.exec(event.target.name||'')?.[1];
       if(titleIndex!==undefined) {
         const tab=form.querySelector('[data-open-step="'+titleIndex+'"]');
-        if(tab)tab.textContent=event.target.value||kindNames[plan.steps[titleIndex].kind];
+        if(tab)tab.firstElementChild.textContent=event.target.value||kindNames[plan.steps[titleIndex].kind];
+        const heading=form.querySelector('[data-question-heading]');
+        if(editingStep&&Number(titleIndex)===activeStep)heading.textContent=event.target.value||'未命名题目';
       }
       readForm();
       saveDraft();
@@ -888,8 +912,9 @@ function showTeacher(content,initial,perform,status) {
       readForm();
       saveDraft(true);
     });
-    form.querySelector('[data-lesson-generate]').onclick=()=>{
-      lessonIntent=lessonInput.value.trim();
+    const generate=form.querySelector('[data-lesson-generate]');
+    if(generate)generate.onclick=()=>{
+      const lessonIntent=lessonInput.value.trim();
       if(!lessonIntent){status('请先写一段教学意图。');lessonInput.focus();return;}
       lessonPreview.replaceChildren();
       perform(async()=>{
@@ -905,7 +930,7 @@ function showTeacher(content,initial,perform,status) {
             ${step.cases?.length?`<details><summary>验证用例（${step.cases.length}）</summary>${step.cases.map(item=>
               `<p class="course-note">${esc(item.name)}\n输入\n${esc(item.input)}\n预期输出\n${esc(item.expected)}</p>`).join('')}</details>`:''}
           </details></li>`).join('')}</ol>
-          <div class="actions"><button type="button" data-lesson-use>采用并填入画布</button>
+          <div class="actions"><button type="button" data-lesson-use>采用到当前模块</button>
           <button type="button" data-lesson-discard>丢弃预览</button></div>`;
         lessonPreview.querySelector('[data-lesson-discard]').onclick=()=>lessonPreview.replaceChildren();
         lessonPreview.querySelector('[data-lesson-use]').onclick=()=>{
@@ -916,14 +941,13 @@ function showTeacher(content,initial,perform,status) {
             plan.modules.push({id:activeModule,title:draft.plan.title});
           }
           if(!plan.title)plan.title=draft.plan.title;
-          if(!plan.steps.length)plan.runtimeScope=draft.plan.runtimeScope;
           plan.steps=plan.steps.filter(step=>step.moduleId!==activeModule);
           const drafted=draft.plan.steps.map(step=>defaultExecution({...step,moduleId:activeModule},plan.runtimeScope||draft.plan.runtimeScope));
           plan.steps.push(...drafted);
           orderSteps(drafted[0]);
           saveDraft(true);
           draw();
-          content.querySelector('[data-course-draft] [name="title"]')?.focus();
+          content.querySelector('[data-open-step]')?.focus();
           status('已填入当前模块。请核对题面、代码和验收。');
         };
         status('模块草稿已生成，请核对后采用。');
@@ -1001,7 +1025,6 @@ function showTeacher(content,initial,perform,status) {
           if(action==='edit-version'){
             await flushDraft();
             plan=withModules(response.plan);
-            lessonIntent=plan.intent||'';
             draw();
             content.querySelector('[data-course-draft] [name="title"]')?.focus();
             status('已载入第 '+version+' 版。修改后可发布新版本。');
@@ -1167,7 +1190,6 @@ function showTeacher(content,initial,perform,status) {
           if(draftSaveError)throw new Error('当前修改尚未保存，请重试保存后再撤销。');
           model=await request('undo-draft');
           plan=withModules(model.plan);
-          lessonIntent=plan.intent||'';
           undoCount=model.draftUndoCount||0;
           draftStatus('已撤销上一步，草稿已保存');
           draw();
@@ -1190,6 +1212,12 @@ function showTeacher(content,initial,perform,status) {
       if(button.hasAttribute('data-edit-question')){
         editingQuestion=true;
         questionId=plan.questionId||'';
+      }
+      if(button.hasAttribute('data-back-outline')){
+        editingStep=false;
+        draw();
+        content.querySelector('[data-open-step="'+activeStep+'"]')?.focus();
+        return;
       }
       if(button.hasAttribute('data-preview')){editing=false;preview=Math.max(0,activeStep);previewRemediation=false;}
       if(button.hasAttribute('data-save-material')||button.hasAttribute('data-save-module')){
@@ -1230,7 +1258,6 @@ function showTeacher(content,initial,perform,status) {
         if((plan.steps.length||plan.title)&&!confirm('开始新课程？当前草稿可用「撤销上一步」恢复。'))return;
         const id=crypto.randomUUID();
         plan={title:'',modules:[{id,title:'模块 1'}],steps:[]};
-        lessonIntent='';
         selectModule(id);
         saveDraft(true);draw();return;
       }
@@ -1254,7 +1281,7 @@ function showTeacher(content,initial,perform,status) {
           orderSteps(selected);
         }
       }
-      if(button.hasAttribute('data-add')){activeStep=end;addStep(activeStep);}
+      if(button.hasAttribute('data-add')){activeStep=end;addStep(activeStep);editingStep=true;}
       if(button.hasAttribute('data-enable-online')){
         const index=Number(button.dataset.enableOnline);
         plan.steps[index]=defaultExecution(plan.steps[index]);
@@ -1264,7 +1291,7 @@ function showTeacher(content,initial,perform,status) {
         step.remediation={title:'补练',text:'',criteria:'',trigger:(step.criteria||'').split('\n').map(line=>line.trim()).filter(Boolean)[0]||''};
       }
       if(button.hasAttribute('data-remove-branch'))delete plan.steps[Number(button.dataset.removeBranch)].remediation;
-      if(button.hasAttribute('data-remove'))plan.steps.splice(Number(button.dataset.remove),1);
+      if(button.hasAttribute('data-remove')){plan.steps.splice(Number(button.dataset.remove),1);editingStep=false;}
       if(button.dataset.shift){
         const index=Number(button.dataset.index),target=index+Number(button.dataset.shift);
         [plan.steps[index],plan.steps[target]]=[plan.steps[target],plan.steps[index]];

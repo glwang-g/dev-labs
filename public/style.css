@@ -436,13 +436,37 @@
 }
 .course-authoring-shell .course-case-card { border-inline-start-color:#5a9a7d; }
 .course-authoring-shell .course-lesson-draft { margin:.75rem 0; padding:.75rem; }
-.course-authoring-shell .course-lesson-draft h2 { font-size:1rem; }
 .course-authoring-shell .course-ai-composer {
-  display:grid;
-  grid-template-columns:minmax(0, 1fr) auto;
-  align-items:end;
-  gap:.65rem;
+  display:flex;
+  align-items:center;
+  gap:.5rem;
+  margin-bottom:.35rem;
 }
+.course-ai-run { position:relative; display:inline-flex; }
+.course-authoring-shell .course-ai-run button {
+  display:grid;
+  place-items:center;
+  min-width:2rem;
+  min-height:2rem;
+  padding:0;
+  font-size:.75rem;
+}
+.course-ai-run-tip {
+  position:absolute;
+  z-index:2;
+  left:calc(100% + .35rem);
+  top:50%;
+  transform:translateY(-50%);
+  padding:.25rem .5rem;
+  border-radius:5px;
+  color:#fff;
+  background:#24483d;
+  font-size:.8rem;
+  white-space:nowrap;
+  visibility:hidden;
+}
+.course-ai-run:hover .course-ai-run-tip,
+.course-ai-run:focus-within .course-ai-run-tip { visibility:visible; }
 .course-authoring-shell [data-lesson-preview]:empty { display:none; }
 .course-authoring-shell .course-case-editor { padding:.65rem; border:1px solid var(--line); border-radius:8px; }
 .course-authoring-shell .course-card-workspace { gap:.45rem; }
@@ -455,11 +479,45 @@
   .course-authoring-shell .course-author-files nav { grid-column:1; grid-row:1; }
   .course-authoring-shell .course-author-files > div { grid-column:2; grid-row:1; min-width:0; }
 }
-@media (max-width: 600px) {
-  .course-authoring-shell .course-ai-composer { grid-template-columns:minmax(0, 1fr); align-items:start; }
-}
 .course-module-tools { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; }
 .course-module-tools > label { flex:1 1 14rem; }
 .course-authoring-shell [data-open-module][aria-pressed="true"] { background:#23785f; color:white; }
 
 .course-authoring-shell .course-purge-button { color:#8a302b; border-color:#d6aaa4; background:#fff4f2; }
+.course-authoring-shell :is(.course-outline,.course-editor-toolbar,.course-canvas-track,.course-management)[hidden] {
+  display:none;
+}
+.course-outline { width:min(100%, 66rem); margin-inline:auto; }
+.course-outline-actions { margin-bottom:.75rem; }
+.course-authoring-shell .course-outline .course-canvas { margin-top:.75rem; }
+.course-question-list { display:grid; gap:.45rem; }
+.course-question-list .course-step-tab {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:.25rem;
+  gap:.25rem;
+}
+.course-question-list [data-open-step] {
+  flex:1;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  text-align:left;
+  gap:.65rem;
+  background:var(--author-panel);
+  border-color:transparent;
+}
+.course-question-list [data-open-step] span:last-child { white-space:nowrap; color:var(--author-accent); }
+.course-question-list [data-add] { justify-self:start; }
+.course-outline-tools { margin-top:.35rem; }
+.course-editor-toolbar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.75rem;
+  margin-bottom:.75rem;
+}
+.course-editor-toolbar > div { flex:1 1 11rem; min-width:0; }
+.course-editor-toolbar h2, .course-editor-toolbar p { overflow-wrap:anywhere; }
+.course-management > .panel { margin-top:1rem; }

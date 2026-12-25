@@ -451,4 +451,15 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal((await study('student')).routes.length,0);
   assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
 
+  await ask('purge-version',{version:groupedVersion},409);
+  const cleanupRoute=(await ask('save-route',{title:'清理测试路线',versions:[groupedVersion]})).routes[0];
+  await ask('delete-version',{version:groupedVersion});
+  const purged=await ask('purge-version',{version:groupedVersion});
+  assert.ok(!purged.versions.some(item=>item.number===groupedVersion));
+  assert.deepEqual(purged.routes.find(item=>item.id===cleanupRoute.id).versions,[]);
+  await ask('restore-version',{version:groupedVersion},404);
+  assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
+  const republished=await ask('publish',{plan:grouped});
+  assert.ok(republished.publishedVersion>groupedVersion);
+
 });

@@ -461,3 +461,5 @@
 .course-module-tools { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; }
 .course-module-tools > label { flex:1 1 14rem; }
 .course-authoring-shell [data-open-module][aria-pressed="true"] { background:#23785f; color:white; }
+
+.course-authoring-shell .course-purge-button { color:#8a302b; border-color:#d6aaa4; background:#fff4f2; }

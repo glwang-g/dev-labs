@@ -829,6 +829,7 @@ function showTeacher(content,initial,perform,status) {
         <summary>${label}（${items.length}）</summary>${items.map(item=>`<div class="actions">
           <span>${esc(item.title)} · 第 ${item.number} 版</span>
           <button type="button" data-version-action="restore-version" data-version="${item.number}">${item.status==='deleted'?'恢复到归档':'取消归档'}</button>
+          ${item.status==='deleted'?`<button type="button" class="course-purge-button" data-version-action="purge-version" data-version="${item.number}">彻底删除</button>`:''}
           ${item.status==='archived'?`<button type="button" data-version-action="edit-version" data-version="${item.number}">编辑</button>
             <button type="button" data-version-action="delete-version" data-version="${item.number}">删除</button>`:''}
         </div>`).join('')}</details>`:'').join('')}</section>
@@ -990,6 +991,10 @@ function showTeacher(content,initial,perform,status) {
         const version=Number(button.dataset.version);
         if(action==='edit-version'&&!window.confirm('载入这个版本会替换当前编辑区内容。请先保存需要保留的草稿。继续编辑？'))return;
         if(action==='delete-version'&&!window.confirm('删除后将停止新分配，已分配的学员可以继续学习。课程可以从「已删除」恢复。确定删除？'))return;
+        if(action==='purge-version'){
+          const title=model.versions.find(item=>item.number===version)?.title||'此课程';
+          if(!window.confirm(`彻底删除「${title}」第 ${version} 版？这会永久移除该版本及其在学习路线中的引用。已分配的学员仍可继续学习。`))return;
+        }
         readForm();
         perform(async()=>{
           const response=await request(action,{version});
@@ -1003,9 +1008,9 @@ function showTeacher(content,initial,perform,status) {
             return;
           }
           model=response;
-          if(version===selectedVersion&&['archive-version','delete-version'].includes(action))selectedVersion=undefined;
+          if(version===selectedVersion&&['archive-version','delete-version','purge-version'].includes(action))selectedVersion=undefined;
           draw();
-          status({'archive-version':'课程已归档。','delete-version':'课程已移到「已删除」。','restore-version':'课程已恢复。'}[action]);
+          status({'archive-version':'课程已归档。','delete-version':'课程已移到「已删除」。','restore-version':'课程已恢复。','purge-version':'课程版本已彻底删除。'}[action]);
         },'正在更新课程…');
       };
     });

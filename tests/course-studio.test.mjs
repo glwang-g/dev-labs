@@ -52,6 +52,7 @@ test('registered course publication snapshots a plan and checks only the current
   const credentials=name=>({name,email:name+'@example.test',password:'only for test 123'});
   const db=createAccounts(path.join(dir,'accounts.sqlite'));
   await db.add(credentials('teacher'),'teacher');
+  await db.add(credentials('second-teacher'),'teacher');
   db.close();
   function client(){
     let cookie='', id='';
@@ -65,8 +66,9 @@ test('registered course publication snapshots a plan and checks only the current
       return result;
     };
   }
-  const teacher=client(), learner=client(), other=client();
+  const teacher=client(), secondTeacher=client(), learner=client(), other=client();
   const instructor=(await teacher('session',{action:'login',...credentials('teacher')})).principal;
+  const secondInstructor=(await secondTeacher('session',{action:'login',...credentials('second-teacher')})).principal;
   const firstStudent=(await learner('session',{action:'register',...credentials('learner')})).principal;
   const student=(await other('session',{action:'register',...credentials('other')})).principal;
   const ask=async (action,fields={},status)=>teacher('course-studio',{action,...fields},status);
@@ -81,19 +83,20 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(publication.progress.length,0);
   assert.equal((await learn('student')).predictionAnswer,undefined);
   assert.deepEqual((await learn('student')).assignments,[]);
+  const study=(action,fields,status)=>other('course-studio',{action,...fields},status);
+  const ownCourseId=version=>instructor.id+'/'+version;
+  const claim=async version=>(await study('claim',{courseId:ownCourseId(version)})).id;
   await ask('assign',{version,students:[student.id]},403);
+  await ask('claim',{courseId:ownCourseId(version)},403);
   await learn('teacher',{},403);
+  const first=await learn('claim',{courseId:ownCourseId(version)});
+  const firstAgain=await learn('claim',{courseId:ownCourseId(version)});
+  assert.equal(firstAgain.id,first.id);
+  await claim(version);
   const relation=(await learner('relationships',{action:'request',teacherId:instructor.id})).relationships[0];
   await teacher('relationships',{action:'accept',id:relation.id});
-  await ask('assign',{version,students:[firstStudent.id,student.id]},403);
-  assert.deepEqual((await learn('student')).assignments,[]);
-  const otherRelation=(await other('relationships',{action:'request',teacherId:instructor.id})).relationships
-    .find(item=>item.student===student.id);
-  await teacher('relationships',{action:'accept',id:otherRelation.id});
-  const assigned=await ask('assign',{version,students:[firstStudent.id,student.id]});
+  const assigned=await ask('teacher');
   assert.equal(assigned.progress.length,2);
-  const first=assigned.progress.find(item=>item.student===firstStudent.id);
-  await ask('assign',{version,students:[firstStudent.id,student.id]});
   assert.equal((await learn('student')).assignments.length,1);
   assert.equal((await other('course-studio',{action:'student'})).assignments.length,1);
   await ask('save',{plan:{...initial.plan,title:'新草稿'}});
@@ -116,7 +119,7 @@ test('registered course publication snapshots a plan and checks only the current
   const final=(await ask('teacher')).progress.find(item=>item.student===firstStudent.id);
   assert.equal(final.done,final.total);
   await teacher('relationships',{action:'end',id:relation.id});
-  assert.deepEqual((await ask('teacher')).progress.map(item=>item.student),[student.id]);
+  assert.deepEqual((await ask('teacher')).progress.map(item=>item.student),[firstStudent.id,student.id]);
   assert.equal((await learn('open',{id:first.id})).index,3);
 
   const question={title:'结果写到哪里',concept:'消息历史',snippet:'history.push(call);',prompt:'第二次会收到哪条消息？',
@@ -132,11 +135,8 @@ test('registered course publication snapshots a plan and checks only the current
   await ask('save-question',{id:questionId,question:latestQuestion});
   const newVersion=(await ask('publish',{plan})).versions[0].number;
   assert.equal(newVersion,oldVersion+1);
-  const both=await ask('assign',{version:oldVersion,students:[student.id]});
-  const oldId=both.progress.find(item=>item.version===oldVersion).id;
-  const latest=await ask('assign',{version:newVersion,students:[student.id]});
-  const newId=latest.progress.find(item=>item.version===newVersion).id;
-  const study=(action,fields,status)=>other('course-studio',{action,...fields},status);
+  const oldId=await claim(oldVersion);
+  const newId=await claim(newVersion);
   const original=await study('read',{id:oldId,revision:0});
   assert.deepEqual(original.question,{snippet:question.snippet,prompt:question.prompt,
     choices:[{id:'1',label:'调用'},{id:'2',label:'工具结果'}]});
@@ -159,7 +159,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal((await ask('try-code',{checkId:'batch',code:'broken solution'})).outcome,'failed');
   await learn('try-code',{checkId:'batch',code:'correct solution'},403);
   const codeVersion=(await ask('publish',{plan:codePlan})).versions[0].number;
-  const codeId=(await ask('assign',{version:codeVersion,students:[student.id]})).progress.find(item=>item.version===codeVersion).id;
+  const codeId=await claim(codeVersion);
   let task=await study('open',{id:codeId});
   assert.equal(task.code,codePlan.steps[0].starter);
   assert.equal(task.plan.steps[1].title,undefined);
@@ -210,7 +210,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(savedPrep.plan.steps[0].origin.skillVersion,'course-prep-v4');
   assert.equal(savedPrep.plan.steps[0].title,'教师重写题面');
   const number=(await ask('publish',{plan:prepped})).versions[0].number;
-  const aiId=(await ask('assign',{version:number,students:[student.id]})).progress.find(item=>item.version===number).id;
+  const aiId=await claim(number);
   const aiTask=await study('open',{id:aiId});
   assert.equal(aiTask.plan.steps[0].title,'教师重写题面');
   assert.equal(aiTask.plan.steps[0].origin,undefined);
@@ -220,7 +220,7 @@ test('registered course publication snapshots a plan and checks only the current
   const noPrompt=await ask('publish',{plan:{...manual,steps:[{...manual.steps[0],text:'  '}]}},400);
   assert.match(noPrompt.error,/题面/);
   const manualVersion=(await ask('publish',{plan:manual})).versions[0].number;
-  const manualId=(await ask('assign',{version:manualVersion,students:[student.id]})).progress.find(item=>item.version===manualVersion).id;
+  const manualId=await claim(manualVersion);
   let manualTask=await study('open',{id:manualId});
   assert.equal(manualTask.criteria,manual.steps[0].criteria);
   assert.equal(manualTask.plan.steps[0].text,manual.steps[0].text);
@@ -247,11 +247,11 @@ test('registered course publication snapshots a plan and checks only the current
   await learn('edit-version',{version:manualVersion},403);
   const archived=await ask('archive-version',{version:manualVersion});
   assert.equal(archived.versions.find(item=>item.number===manualVersion).status,'archived');
-  await ask('assign',{version:manualVersion,students:[student.id]},409);
+  await learn('claim',{courseId:ownCourseId(manualVersion)},409);
   const deleted=await ask('delete-version',{version:manualVersion});
   assert.equal(deleted.versions.find(item=>item.number===manualVersion).status,'deleted');
   await ask('edit-version',{version:manualVersion},409);
-  await ask('assign',{version:manualVersion,students:[student.id]},409);
+  await learn('claim',{courseId:ownCourseId(manualVersion)},409);
   assert.equal((await study('open',{id:manualId})).index,1);
   const revisedManual=await ask('publish',{plan:{...loaded,title:'人工验收课程修订版',
     steps:[{...loaded.steps[0],role:'transfer'}]}});
@@ -269,7 +269,7 @@ test('registered course publication snapshots a plan and checks only the current
   await ask('publish',{plan:{...branchPlan,steps:[{...branchPlan.steps[0],
     remediation:{...branchPlan.steps[0].remediation,trigger:'不存在的条件'}}]}},400);
   const branchVersion=(await ask('publish',{plan:branchPlan})).publishedVersion;
-  const branchId=(await ask('assign',{version:branchVersion,students:[student.id]})).progress.find(item=>item.version===branchVersion).id;
+  const branchId=await claim(branchVersion);
   let branchTask=await study('open',{id:branchId});
   assert.equal(branchTask.plan.steps[0].criteria,criteria);
   assert.equal(branchTask.plan.steps[0].codeExample,'INFO started');
@@ -326,7 +326,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(trial.verified,true);
   assert.equal((await ask('trial-cases',{cases:draftCases,reference:['20 11 2'],incorrect:['20 11 2']})).verified,false);
   const draftedVersion=(await ask('publish',{plan:draftLesson.plan})).publishedVersion;
-  const draftedId=(await ask('assign',{version:draftedVersion,students:[student.id]})).progress.find(item=>item.version===draftedVersion).id;
+  const draftedId=await claim(draftedVersion);
   let draftedTask=await study('open',{id:draftedId});
   assert.deepEqual(draftedTask.cases,[{name:'排序',input:'2 11 20'}]);
   await study('manual',{id:draftedId,revision:draftedTask.revision,response:'Rust 代码',outputs:[]},400);
@@ -344,7 +344,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(fileTrial.verified,true);
   assert.equal(fileTrial.incorrect[0].reason,'文件内容不匹配');
   const filesVersion=(await ask('publish',{plan:filesPlan})).publishedVersion;
-  const filesId=(await ask('assign',{version:filesVersion,students:[student.id]})).progress.find(item=>item.version===filesVersion).id;
+  const filesId=await claim(filesVersion);
   let filesTask=await study('open',{id:filesId});
   assert.equal(filesTask.casesMode,'rust-files');
   assert.match(filesTask.starter,/starter-sort/);
@@ -389,7 +389,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(javaTrial.reference[0].actual,'java:');
   assert.equal(javaTrial.verified,false);
   const javaVersion=(await ask('publish',{plan:javaPlan})).publishedVersion;
-  const javaId=(await ask('assign',{version:javaVersion,students:[student.id]})).progress.find(item=>item.version===javaVersion).id;
+  const javaId=await claim(javaVersion);
   let javaTask=await study('open',{id:javaId});
   assert.equal(javaTask.runtime.filename,'Museum.java');
   assert.equal(javaTask.cases[0].name,'运行程序');
@@ -406,7 +406,7 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal((await study('open',{id:javaId})).fileDraft.response,coachInput.code);
   const independent={...javaPlan,title:'Java 独立变式',steps:[{...javaPlan.steps[0],role:'transfer'}]};
   const independentVersion=(await ask('publish',{plan:independent})).publishedVersion;
-  const independentId=(await ask('assign',{version:independentVersion,students:[student.id]})).progress.find(item=>item.version===independentVersion).id;
+  const independentId=await claim(independentVersion);
   const independentTask=await study('open',{id:independentId});
   assert.equal(independentTask.coachAvailable,false);
   await study('coach-program',{id:independentId,revision:independentTask.revision,mode:'plan',code:''},403);
@@ -431,13 +431,27 @@ test('registered course publication snapshots a plan and checks only the current
   await study('save-route',{title:'非教师路线',versions:[groupedVersion]},403);
   const emptyRoute=(await ask('save-route',{title:'文件处理路线',versions:[]})).routes[0];
   assert.deepEqual(emptyRoute.versions,[]);
-  await ask('assign-route',{id:emptyRoute.id,students:[student.id]},400);
+  await ask('assign-route',{id:emptyRoute.id,students:[student.id]},403);
   const syllabus=await ask('save-route',{id:emptyRoute.id,title:'文件处理路线',versions:[groupedVersion,javaVersion]});
   const route=syllabus.routes[0];
   assert.deepEqual(route.versions,[groupedVersion,javaVersion]);
-  await ask('assign-route',{id:route.id,students:[firstStudent.id]},403);
-  await ask('assign-route',{id:route.id,students:[student.id]});
-  await ask('assign-route',{id:route.id,students:[student.id]});
+  const otherCourseVersion=(await secondTeacher('course-studio',{action:'publish',plan:{
+    ...grouped, title:'另一位教师的课程'
+  }})).publishedVersion;
+  const otherRoute=(await secondTeacher('course-studio',{action:'save-route',title:'另一条路线',versions:[otherCourseVersion]})).routes[0];
+  const beforeClaim=await study('student');
+  const groupedEntry=beforeClaim.availableCourses.find(item=>item.id===ownCourseId(groupedVersion));
+  assert.deepEqual(groupedEntry.routes,[{id:route.id,title:route.title}]);
+  assert.deepEqual(groupedEntry.questions,['读取记录','稳定排序']);
+  assert.equal(groupedEntry.teacher.id,instructor.id);
+  assert.equal(groupedEntry.assignmentId,undefined);
+  assert.equal(groupedEntry.plan,undefined);
+  const otherEntry=beforeClaim.availableCourses.find(item=>item.teacher.id===secondInstructor.id);
+  assert.deepEqual(otherEntry.routes,[{id:otherRoute.id,title:otherRoute.title}]);
+  const enrolledId=await claim(groupedVersion);
+  assert.equal(await claim(groupedVersion),enrolledId);
+  const another=await study('claim',{courseId:otherEntry.id});
+  assert.equal((await study('open',{id:another.id})).plan.title,'另一位教师的课程');
   const library=await study('student');
   assert.deepEqual(library.routes[0].courses.map(item=>item.version),[groupedVersion,javaVersion]);
   assert.equal(library.assignments.filter(item=>item.version===javaVersion).length,1);
@@ -448,7 +462,7 @@ test('registered course publication snapshots a plan and checks only the current
   await ask('review-manual',{id:groupedId,revision:groupedTask.revision,decision:'passed'});
   assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
   await ask('remove-route',{id:route.id});
-  assert.equal((await study('student')).routes.length,0);
+  assert.deepEqual((await study('student')).routes.map(item=>item.id),[otherRoute.id]);
   assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
 
   await ask('purge-version',{version:groupedVersion},409);

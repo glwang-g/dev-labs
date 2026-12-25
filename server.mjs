@@ -918,9 +918,10 @@ export function createServer({ accountMode = false, trial, publicRegistration = 
       if(publicRegistration){
         if(courseStudio&&url.pathname==='/api/course-studio'){
           if(req.method!=='POST')return json(res,405,{error:'请求方式不支持。'});
-          const learners=principal.role==='teacher'?accounts.list(principal).relationships.filter(item=>item.status==='active')
+          const {relationships,teachers}=accounts.list(principal);
+          const learners=principal.role==='teacher'?relationships.filter(item=>item.status==='active')
             .map(item=>({id:item.student,name:item.studentName})):[];
-          return json(res,200,await courseStudio(principal,await bodyOf(req,1024*1024),learners));
+          return json(res,200,await courseStudio(principal,await bodyOf(req,1024*1024),learners,teachers));
         }
         if(rustVerifier&&url.pathname==='/api/rust-pi'){
           if(principal.role!=='student')return json(res,403,{error:'Rust 练习仅向学生账号开放。'});

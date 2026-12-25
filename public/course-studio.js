@@ -364,11 +364,7 @@ function showCourseRoutes(content,initial,perform,status,update,back) {
         ${route.versions.length?`<ol>${route.versions.map(number=>`<li>${esc(courseLabel(number))}</li>`).join('')}</ol>`:'<p>暂无课程。发布课程后可在编辑路线中加入。</p>'}
         <div class="actions"><button type="button" data-route-edit="${esc(route.id)}">编辑路线</button>
           <button type="button" data-route-delete="${esc(route.id)}">移除路线</button></div>
-        ${model.learners.length&&route.versions.length?`<form data-route-assign="${esc(route.id)}"><fieldset class="course-fieldset">
-          <details><summary>分配给学员</summary>${model.learners.map(learner=>`<label class="course-checkbox">
-            <input type="checkbox" name="students" value="${esc(learner.id)}">${esc(learner.name)}</label>`).join('')}
-            <button type="submit">分配路线中的课程</button></details>
-        </fieldset></form>`:''}</li>`).join('')}</ul>`:'<p>暂无学习路线。可先创建路线，稍后加入课程。</p>'}
+</li>`).join('')}</ul>`:'<p>暂无学习路线。可先创建路线，稍后加入课程。</p>'}
     </section>`;
     content.querySelector('[data-route-back]').onclick=back;
     content.querySelector('[data-route-new]').onclick=()=>{editing=empty();draw();};
@@ -377,23 +373,13 @@ function showCourseRoutes(content,initial,perform,status,update,back) {
     });
     content.querySelectorAll('[data-route-delete]').forEach(button=>{
       button.onclick=()=>{
-        if(!confirm('移除这条学习路线？已经分配的课程仍可学习。'))return;
+        if(!confirm('移除这条学习路线？学生已认领的课程仍可学习。'))return;
         perform(async()=>{
           model=await request('remove-route',{id:button.dataset.routeDelete});
           update(model);
           if(editing?.id===button.dataset.routeDelete)editing=undefined;
           draw();status('路线已移除。');
         },'正在移除路线…');
-      };
-    });
-    content.querySelectorAll('[data-route-assign]').forEach(form=>{
-      form.onsubmit=event=>{
-        event.preventDefault();
-        const students=new FormData(form).getAll('students');
-        perform(async()=>{
-          model=await request('assign-route',{id:form.dataset.routeAssign,students});
-          update(model);draw();status('路线课程已分配。');
-        },'正在分配路线…');
       };
     });
     const form=content.querySelector('[data-route-form]');
@@ -437,7 +423,7 @@ function withModules(plan) {
 
 function showTeacher(content,initial,perform,status) {
   let model=initial,plan=withModules(model.hasDraft===false?{title:'',steps:[]}:model.plan);
-  let preview=-1,editing=true,selectedVersion,previewRemediation=false,activeStep=0,activeModule=plan.modules[0]?.id;
+  let preview=-1,editing=true,previewRemediation=false,activeStep=0,activeModule=plan.modules[0]?.id;
   let editingRoutes=false,editingStep=false;
   let editingQuestion=false, questionId='';
   let editingPrep=false;
@@ -584,34 +570,6 @@ function showTeacher(content,initial,perform,status) {
         else drawQuestion();
         status(use?'题目已加入课程草稿。':'题目已保存到题库。');
       },'正在保存题目…');
-    };
-  }
-  function drawAssignments() {
-    const form=content.querySelector('[data-course-assign]');
-    if(!form)return;
-    const {learners,progress}=model;
-    const assigned=new Set(progress.filter(item=>item.version===selectedVersion).map(item=>item.student));
-    const choices=form.querySelector('[data-course-learners]');
-    choices.innerHTML=learners.length?learners.map(student=>{
-      const alreadyAssigned=assigned.has(student.id);
-      return `<label class="course-checkbox"><input type="checkbox" name="student" value="${esc(student.id)}"
-        ${alreadyAssigned?'checked disabled':''}>${esc(student.name)}${alreadyAssigned?'（已分配）':''}</label>`;
-    }).join(''):'<p class="muted">绑定学员后可在这里分配课程。</p>';
-    const submit=form.querySelector('button[type="submit"]');
-    const updateSubmit=()=>{submit.disabled=!form.querySelector('input[name="student"]:checked:not(:disabled)');};
-    choices.onchange=updateSubmit;
-    updateSubmit();
-    form.onsubmit=event=>{
-      event.preventDefault();
-      if(submit.disabled)return;
-      const students=new FormData(form).getAll('student');
-      const version=selectedVersion;
-      readForm();
-      perform(async()=>{
-        model=await request('assign',{version,students});
-        draw();
-        status('课程已分配，学员可在「我的课程」打开。');
-      },'正在分配课程…');
     };
   }
   function draw() {
@@ -836,16 +794,11 @@ function showTeacher(content,initial,perform,status) {
       ${published.length?`<ul class="course-steps">${published.map(item=>`<li>
         <h3>${esc(item.title)} <span class="muted">第 ${item.number} 版 · ${item.moduleCount} 模块</span></h3>
         <div class="actions">
-          <button type="button" data-assign-version="${item.number}" aria-expanded="${item.number===selectedVersion}">${item.number===selectedVersion?'收起分配':'分配学员'}</button>
           <button type="button" data-version-action="edit-version" data-version="${item.number}">编辑</button>
           <button type="button" data-version-action="archive-version" data-version="${item.number}">归档</button>
           <button type="button" data-version-action="delete-version" data-version="${item.number}">删除</button>
         </div>
-        ${item.number===selectedVersion?`<form data-course-assign><fieldset class="course-fieldset">
-          <legend>分配第 ${item.number} 版</legend>
-          <div data-course-learners></div><div class="actions"><button class="primary" type="submit" disabled>分配给所选学员</button></div>
-        </fieldset></form>`:''}
-      </li>`).join('')}</ul>`:'<p>目前没有可分配的课程。</p>'}
+</li>`).join('')}</ul>`:'<p>目前没有可分配的课程。</p>'}
       ${[[archived,'已归档'],[deleted,'已删除']].map(([items,label])=>items.length?`<details>
         <summary>${label}（${items.length}）</summary>${items.map(item=>`<div class="actions">
           <span>${esc(item.title)} · 第 ${item.number} 版</span>
@@ -856,7 +809,7 @@ function showTeacher(content,initial,perform,status) {
         </div>`).join('')}</details>`:'').join('')}</section>
     ${model.reviews?.length?`<section class="panel below-body"><h2>待验收的作品</h2>${model.reviews.map((item,index)=>`
       <form class="course-fieldset" data-review="${index}">
-        <h3>${esc(item.title)} · ${esc(learners.find(student=>student.id===item.student)?.name)}</h3>
+        <h3>${esc(item.title)} · ${esc(item.studentName||learners.find(student=>student.id===item.student)?.name||'学员')}</h3>
         <p class="course-note">验收规则：${esc(item.criteria)}</p>${item.checks?.length?`<p>文本输出核对：${item.checks.map(check=>esc(check.name)+' '+esc(check.reason||(check.passed?'匹配':'不匹配'))).join('；')}</p>`: ''}<pre class="pi-log">${esc(item.response)}</pre>
         ${item.items?.length?`<fieldset><legend>标记未通过的验收项</legend>${item.items.map((rule,index)=>
           `<label class="course-checkbox"><input type="checkbox" name="failed" value="${index}">${esc(rule)}${rule===item.trigger?'（触发补练）':''}</label>`).join('')}</fieldset>`:''}
@@ -865,8 +818,8 @@ function showTeacher(content,initial,perform,status) {
         <button type="submit" value="revise">退回修改</button></div>
       </form>`).join('')}</section>`:''}
     <section class="panel below-body"><h2>学员进度</h2>${progress.length?progress.map(item=>`<p>
-      <strong>${esc(learners.find(student=>student.id===item.student)?.name)}</strong> · ${esc(item.title)} · 第 ${item.version} 版 ·
-      ${item.done}/${item.total} 步 ${item.next?'· '+esc(item.next):'· 已完成'}</p>`).join(''):'<p>课程分配后可在这里查看进度。</p>'}</section></div>`;
+      <strong>${esc(item.studentName||learners.find(student=>student.id===item.student)?.name||'学员')}</strong> · ${esc(item.title)} · 第 ${item.version} 版 ·
+      ${item.done}/${item.total} 步 ${item.next?'· '+esc(item.next):'· 已完成'}</p>`).join(''):'<p>学生认领课程后，可在这里查看进度。</p>'}</section></div>`;
     const form=content.querySelector('[data-course-draft]');
     form.querySelectorAll('[data-open-step]').forEach(button=>{
       button.onclick=()=>{
@@ -1000,24 +953,15 @@ function showTeacher(content,initial,perform,status) {
         },'正在核对验证用例…');
       };
     });
-    content.querySelectorAll('[data-assign-version]').forEach(button=>{
-      button.onclick=()=>{
-        readForm();
-        const version=Number(button.dataset.assignVersion);
-        selectedVersion=selectedVersion===version?undefined:version;
-        draw();
-        content.querySelector('[data-assign-version="'+version+'"]')?.focus();
-      };
-    });
     content.querySelectorAll('[data-version-action]').forEach(button=>{
       button.onclick=()=>{
         const action=button.dataset.versionAction;
         const version=Number(button.dataset.version);
         if(action==='edit-version'&&!window.confirm('载入这个版本会替换当前编辑区内容。请先保存需要保留的草稿。继续编辑？'))return;
-        if(action==='delete-version'&&!window.confirm('删除后将停止新分配，已分配的学员可以继续学习。课程可以从「已删除」恢复。确定删除？'))return;
+        if(action==='delete-version'&&!window.confirm('删除后将停止认领，已开始学习的学员可以继续。课程可以从「已删除」恢复。确定删除？'))return;
         if(action==='purge-version'){
           const title=model.versions.find(item=>item.number===version)?.title||'此课程';
-          if(!window.confirm(`彻底删除「${title}」第 ${version} 版？这会永久移除该版本及其在学习路线中的引用。已分配的学员仍可继续学习。`))return;
+          if(!window.confirm(`彻底删除「${title}」第 ${version} 版？这会永久移除该版本及其在学习路线中的引用。已开始学习的学员仍可继续。`))return;
         }
         readForm();
         perform(async()=>{
@@ -1031,7 +975,6 @@ function showTeacher(content,initial,perform,status) {
             return;
           }
           model=response;
-          if(version===selectedVersion&&['archive-version','delete-version','purge-version'].includes(action))selectedVersion=undefined;
           draw();
           status({'archive-version':'课程已归档。','delete-version':'课程已移到「已删除」。','restore-version':'课程已恢复。','purge-version':'课程版本已彻底删除。'}[action]);
         },'正在更新课程…');
@@ -1309,13 +1252,11 @@ function showTeacher(content,initial,perform,status) {
         model=await request('publish',{plan});
         undoCount=model.draftUndoCount||0;
         plan=withModules(model.plan);
-        selectedVersion=undefined;
         draftStatus('草稿已保存');
         draw();
-        status('课程已发布。可在「已发布课程」分配给学员。');
+        status('课程已发布，学生现在可以认领。');
       },'正在发布…');
     };
-    drawAssignments();
   }
   window.addEventListener('pagehide',()=>{if(content.isConnected)flushDraft();},{once:true});
   draw();
@@ -1382,9 +1323,58 @@ function rustFileResults(assignment,workbench=false) {
   }).join('');
 }
 
+function bindCourseCatalog(panel,courses,open,claim) {
+  const teachers=new Map(courses.map(({teacher})=>[teacher.id,teacher.name]));
+  const routes=new Map(courses.flatMap(course=>course.routes.map(route=>[route.id,route.title])));
+  if(courses.some(course=>!course.routes.length))routes.set('standalone','独立课程');
+  const select=(name,label,items)=>`<label>${label}<select name="${name}" class="text-field">
+    <option value="">全部</option>${[...items].sort((a,b)=>a[1].localeCompare(b[1],'zh')).map(([id,title])=>option(id,title)).join('')}</select></label>`;
+  panel.innerHTML=`<h2>课程目录</h2>${courses.length?`<fieldset class="course-fieldset">
+    <div class="course-catalog-filters">
+      ${select('teacher','教师',teachers)}
+      ${select('route','路线',routes)}
+      <label>课程<input class="text-field" type="search" name="course" placeholder="按课程名搜索"></label>
+      <label>题目<input class="text-field" type="search" name="question" placeholder="按题目名搜索"></label>
+    </div><p data-catalog-count role="status"></p><ul class="course-steps" data-catalog-results></ul>
+    </fieldset>`:'<p>目前没有已发布的课程。</p>'}`;
+  if(!courses.length)return;
+  const results=panel.querySelector('[data-catalog-results]');
+  const count=panel.querySelector('[data-catalog-count]');
+  const value=name=>panel.querySelector('[name="'+name+'"]').value.trim();
+  const match=(title,query)=>title.toLowerCase().includes(query.toLowerCase());
+  const byId=new Map(courses.map(course=>[course.id,course]));
+  function draw() {
+    const teacher=value('teacher'),route=value('route'),courseQuery=value('course'),question=value('question');
+    const filtered=courses.filter(course=>(!teacher||course.teacher.id===teacher)&&
+      (!route||(route==='standalone'?!course.routes.length:course.routes.some(item=>item.id===route)))&&match(course.title,courseQuery)&&
+      (!question||course.questions.some(title=>match(title,question))));
+    count.textContent=filtered.length?`找到 ${filtered.length} 门课程`:'没有符合筛选条件的课程。';
+    results.innerHTML=filtered.map(course=>`<li><strong>${esc(course.title)}</strong>
+      <p class="muted">${esc(course.teacher.name)} · 第 ${course.version} 版 · ${course.questions.length} 题
+      ${course.routes.length?' · '+esc(course.routes.map(item=>item.title).join('、')):''}</p>
+      ${question?`<p>匹配题目 · ${esc(course.questions.filter(title=>match(title,question)).join('、'))}</p>`:''}
+      <button type="button" class="${course.assignmentId?'':'primary'}" data-catalog-course="${esc(course.id)}">
+        ${course.assignmentId?'继续学习':'认领课程'}</button></li>`).join('');
+  }
+  panel.oninput=event=>{if(event.target.name)draw();};
+  results.onclick=event=>{
+    const item=byId.get(event.target.closest('button')?.dataset.catalogCourse);
+    if(item) {
+      if(item.assignmentId)open(item.assignmentId);
+      else claim(item.id);
+    }
+  };
+  draw();
+}
+
 function showStudent(content,model,perform,status) {
   let assignment;
   const open=id=>perform(async()=>{assignment=await request('open',{id});draw(true);status('');},'正在打开课程…');
+  const claim=courseId=>perform(async()=>{
+    const {id}=await request('claim',{courseId});
+    assignment=await request('open',{id});
+    draw(true);status('课程已认领。');
+  },'正在认领课程…');
   function draw(focus=false) {
     if(!assignment){
       const courseLink=item=>`<p><button type="button" data-open="${esc(item.id)}">${esc(item.title)}</button>
@@ -1394,11 +1384,13 @@ function showStudent(content,model,perform,status) {
       const included=new Set(routes.flatMap(route=>route.courses.map(course=>course.id)));
       const standalone=model.assignments.filter(item=>!included.has(item.id));
       content.innerHTML=`<section class="panel below-body">
+        ${model.assignments.length?'<a href="#course-catalog">浏览课程目录</a>':''}
         ${routes.map(route=>`<section><h2>${esc(route.title)}</h2>
           <ol class="course-steps">${route.courses.map(course=>`<li>${courseLink(course)}</li>`).join('')}</ol></section>`).join('')}
         ${standalone.length?`<h2>独立课程</h2>${standalone.map(courseLink).join('')}`:''}
-        ${!model.assignments.length?'<p>老师分配给你的课程会显示在这里。</p>':''}</section>`;
+        ${!model.assignments.length?'<p>还没有认领课程，可以从下方目录挑选。</p>':''}</section><section class="panel below-body" id="course-catalog" data-course-catalog></section>`;
       content.querySelectorAll('[data-open]').forEach(button=>button.onclick=()=>open(button.dataset.open));
+      bindCourseCatalog(content.querySelector('[data-course-catalog]'),model.availableCourses||[],open,claim);
       return;
     }
     const {plan,index,result}=assignment;

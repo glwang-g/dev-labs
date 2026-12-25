@@ -84,7 +84,7 @@ function stepContent(step,catalog,code,question,codeBrief=catalog.codeBrief,subm
 
 export async function showCourseStudio(app,teacher) {
   app.innerHTML=`<main class="account-page course-studio ${teacher?'course-authoring-shell':''}">
-    <nav class="actions" aria-label="工作台导航"><a href="${teacher?'/?account=1':'/'}">${teacher?'我的学生':'学生工作台'}</a></nav>
+    <nav class="actions" aria-label="工作台导航"><a href="/?account=1">${teacher?'我的学生':'我的账号'}</a></nav>
     <h1>${teacher?'课程编排':'我的课程'}</h1>
     <p data-course-status role="status">正在加载课程…</p><div data-course-content></div>
   </main>`;
@@ -1393,7 +1393,7 @@ function showStudent(content,model,perform,status) {
           ${step.kind==='code'?'<button type="submit" value="save-code">保存代码草稿</button>':''}</div>`}
       </fieldset></form>`:'<h2 tabindex="-1">本课已完成</h2>'}
       ${(!step||step.kind==='code')?codeResultMarkup(result):''}
-      ${!step?'<a href="/?view=rust-pi">查看 Rust 路线与独立练习</a>':''}</section>`;
+      </section>`;
     if(focus)content.querySelector('h2')?.focus();
     const form=content.querySelector('form');
     if(!form)return;

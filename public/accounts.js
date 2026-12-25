@@ -40,7 +40,8 @@ async function openWorkspace() {
   }
 
   if(session.publicRegistration){
-    if(session.courseStudio&&courseRequested&&['teacher','student'].includes(principal?.role)){
+    const studentHome=principal?.role==='student'&&!query.has('account');
+    if(session.courseStudio&&(courseRequested||studentHome)&&['teacher','student'].includes(principal?.role)){
       const {showCourseStudio}=await import('./course-studio.js');
       await showCourseStudio(app,teacher);
       return;
@@ -48,7 +49,7 @@ async function openWorkspace() {
     if(principal?.role==='student'&&!query.has('account')){
       if(session.rustPi&&rustRequested){
         const {bindRustPi}=await import('./rust-pi.js');
-        app.innerHTML='<main class="account-page"><nav class="actions" aria-label="工作台导航"><a class="button-link" href="/">JavaScript 关卡</a><strong aria-current="page">Rust × Pi 学习路线</strong><a href="/?account=1">我的账号</a></nav><div id="rust-pi-root" aria-live="polite">正在打开 Rust 练习…</div></main>';
+        app.innerHTML='<main class="account-page"><nav class="actions" aria-label="工作台导航"><a class="button-link" href="/?view=javascript">JavaScript 关卡</a><strong aria-current="page">Rust × Pi 学习路线</strong><a href="/?account=1">我的账号</a></nav><div id="rust-pi-root" aria-live="polite">正在打开 Rust 练习…</div></main>';
         const key=name=>principal.id+':'+name;
         const deviceStore={getItem:name=>localStorage.getItem(key(name)),
           setItem:(name,value)=>localStorage.setItem(key(name),value),removeItem:name=>localStorage.removeItem(key(name))};
@@ -118,8 +119,8 @@ function render(session, principal, teacher, relationships) {
   const pending = relationships.filter(relation => relation.status === 'pending');
   const register = query.get('mode') === 'register';
   const adminLogin = query.get('mode') === 'admin';
-  const rust = session.publicRegistration&&session.rustPi&&!adminLogin&&rustRequested;
-  const practice = session.publicRegistration&&!adminLogin&&!rust?nextPractice:null;
+  const rust = session.publicRegistration&&!session.courseStudio&&session.rustPi&&!adminLogin&&rustRequested;
+  const practice = session.publicRegistration&&!session.courseStudio&&!adminLogin&&!rust?nextPractice:null;
   const course = session.courseStudio&&courseRequested&&!adminLogin;
   const lessonSuffix = course?'&amp;view=courses':rust?'&amp;view=rust-pi':practice?'&amp;practice='+practice:'';
   app.innerHTML = `<main class="account-page"><h1>${teacher?'我的学生':principal?.role==='student'?'我的账号':'进入 Knowvia'}</h1>
@@ -138,7 +139,7 @@ function render(session, principal, teacher, relationships) {
       ${session.publicRegistration?'<a href="/workbench">返回免登录体验</a>':principal ? '<a href="/">继续匿名体验</a>' : '<button data-session="guest">匿名体验</button>'}</div>
       <p>${session.publicRegistration?'学生注册后可直接进入在线工作台。教师账号由试教组织者开通。':'匿名也可以练习。注册登录后可以选择导师。'}</p></section>`
     : `<section class="panel below-body"><p>${esc(principal.name)} · ${teacher?'教师':'学生'}</p>
-      ${teacher?'':'<a href="/">进入学生工作台</a>'}
+      ${teacher||session.courseStudio?'':'<a href="/">进入学生工作台</a>'}
       ${session.courseStudio?`<a class="button-link" href="/?view=courses">${teacher?'课程编排':'我的课程'}</a>`:''}
       <button data-session="logout">退出登录</button></section>
       <section class="panel below-body"><h2>${teacher?'已绑定的学生':'我的老师'}</h2>

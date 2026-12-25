@@ -19,7 +19,9 @@ test('registered course publication snapshots a plan and checks only the current
     if(request.mode==='scaffold')return JSON.stringify({scaffold:'fn main() { /* TODO: 由学生实现 */ }'});
     if(request.intent)return JSON.stringify({title:'Rust 记录排序',reason:'先练数值排序',review:['确认同分顺序'],
       steps:[{kind:'manual',title:'输出排序文件',text:'提交 Rust 程序和输出',language:'Rust',
-        codeExample:'fn main() {}',criteria:'按分数降序',cases:[{name:'排序',input:'2 11 20',expected:'20 11 2'}]}]});
+        codeExample:'fn main() {}',knowledge:'分数字段按整数比较',
+        starter:'fn main() { /* starter-sort */ }',reference:'fn main() { /* teacher-reference-sort */ }',
+        incorrect:'fn main() { /* teacher-counterexample-sort */ }',criteria:'按分数降序',cases:[{name:'排序',input:'2 11 20',expected:'20 11 2'}]}]});
     if(request.target){
       fieldPrompts.push(request);
       if(request.target==='prediction')return JSON.stringify({value:{title:'预测筛选结果',concept:'行首匹配',
@@ -314,6 +316,9 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(draftLesson.plan.title,'Rust 记录排序');
   assert.equal(draftLesson.plan.runtimeScope,'rust');
   assert.equal(draftLesson.plan.steps[0].language,'Rust');
+  assert.match(draftLesson.plan.steps[0].reference,/teacher-reference-sort/);
+  assert.match(draftLesson.plan.steps[0].incorrect,/teacher-counterexample-sort/);
+  assert.equal(draftLesson.plan.steps[0].knowledge,'分数字段按整数比较');
   assert.deepEqual(draftLesson.review,['确认同分顺序']);
   assert.deepEqual((await ask('teacher')).plan,oldDraft);
   const draftCases=draftLesson.plan.steps[0].cases;
@@ -342,6 +347,8 @@ test('registered course publication snapshots a plan and checks only the current
   const filesId=(await ask('assign',{version:filesVersion,students:[student.id]})).progress.find(item=>item.version===filesVersion).id;
   let filesTask=await study('open',{id:filesId});
   assert.equal(filesTask.casesMode,'rust-files');
+  assert.match(filesTask.starter,/starter-sort/);
+  assert.doesNotMatch(JSON.stringify(filesTask),/teacher-reference-sort|teacher-counterexample-sort/);
   await study('manual',{id:filesId,revision:filesTask.revision,response:'reference'},400);
   filesTask=await study('try-rust-files',{id:filesId,revision:filesTask.revision,response:'lexical sort'});
   assert.equal(filesTask.submission,undefined);
@@ -404,5 +411,44 @@ test('registered course publication snapshots a plan and checks only the current
   assert.equal(independentTask.coachAvailable,false);
   await study('coach-program',{id:independentId,revision:independentTask.revision,mode:'plan',code:''},403);
 
+
+  const modules=[{id:'files',title:'读取文件'},{id:'sort',title:'稳定排序'}];
+  const grouped={title:'Rust 文件处理',modules,steps:[
+    {kind:'manual',moduleId:'sort',title:'稳定排序',text:'排序并写入文件',criteria:'同分保留顺序'},
+    {kind:'manual',moduleId:'files',title:'读取记录',text:'读取文件',criteria:'得到记录'}
+  ]};
+  await ask('publish',{plan:{...grouped,steps:[{...grouped.steps[0],moduleId:'unknown'}]}},400);
+  const grouping=await ask('publish',{plan:grouped});
+  assert.deepEqual(grouping.plan.steps.map(step=>step.moduleId),['files','sort']);
+  assert.deepEqual(grouping.plan.modules,modules);
+  const savedQuestionAsset=(await ask('save-material',{kind:'question',title:'读取素材',steps:[grouped.steps[1]]})).materials[0];
+  const savedModuleAsset=(await ask('save-material',{kind:'module',title:'文件素材',steps:grouped.steps})).materials[0];
+  assert.equal((await ask('open-material',{id:savedQuestionAsset.id})).steps[0].title,'读取记录');
+  assert.equal((await ask('open-material',{id:savedModuleAsset.id})).steps.length,2);
+  await study('open-material',{id:savedModuleAsset.id},403);
+  const groupedVersion=grouping.publishedVersion;
+  await ask('save-route',{title:'文件处理路线',versions:[groupedVersion,groupedVersion]},400);
+  await study('save-route',{title:'非教师路线',versions:[groupedVersion]},403);
+  const emptyRoute=(await ask('save-route',{title:'文件处理路线',versions:[]})).routes[0];
+  assert.deepEqual(emptyRoute.versions,[]);
+  await ask('assign-route',{id:emptyRoute.id,students:[student.id]},400);
+  const syllabus=await ask('save-route',{id:emptyRoute.id,title:'文件处理路线',versions:[groupedVersion,javaVersion]});
+  const route=syllabus.routes[0];
+  assert.deepEqual(route.versions,[groupedVersion,javaVersion]);
+  await ask('assign-route',{id:route.id,students:[firstStudent.id]},403);
+  await ask('assign-route',{id:route.id,students:[student.id]});
+  await ask('assign-route',{id:route.id,students:[student.id]});
+  const library=await study('student');
+  assert.deepEqual(library.routes[0].courses.map(item=>item.version),[groupedVersion,javaVersion]);
+  assert.equal(library.assignments.filter(item=>item.version===javaVersion).length,1);
+  const groupedId=library.routes[0].courses[0].id;
+  let groupedTask=await study('open',{id:groupedId});
+  assert.equal(groupedTask.module,'读取文件');
+  groupedTask=await study('manual',{id:groupedId,revision:groupedTask.revision,response:'读出记录'});
+  await ask('review-manual',{id:groupedId,revision:groupedTask.revision,decision:'passed'});
+  assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
+  await ask('remove-route',{id:route.id});
+  assert.equal((await study('student')).routes.length,0);
+  assert.equal((await study('open',{id:groupedId})).module,'稳定排序');
 
 });

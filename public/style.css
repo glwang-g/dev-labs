@@ -531,3 +531,16 @@
 @media (max-width: 430px) {
   .course-catalog-filters { grid-template-columns:minmax(0,1fr); }
 }
+[data-open-file][hidden], [data-file-source][hidden], [data-file-viewer][hidden],
+[data-file-expected][hidden], [data-file-text][hidden], [data-file-note]:empty { display:none; }
+.course-file-tree .course-file-button[aria-pressed="true"] { border-color:#23785f; font-weight:700; }
+.course-file-viewer {
+  min-width:0;
+  border:1px solid var(--line);
+  padding:.75rem;
+  border-radius:8px;
+  min-height:12rem;
+}
+.course-file-viewer header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; }
+.course-file-viewer header label { min-width:0; max-width:100%; }
+.course-file-viewer pre { max-height:28rem; overflow:auto; }

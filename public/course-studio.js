@@ -640,11 +640,20 @@ function showTeacher(content,initial,perform,status) {
       if(running){
         const editor=content.querySelector('#course-rust-source');
         bindCodeEditor(editor);
-        bindCourseFileNavigation(content);
+        const sample=cases.length?cases:[{name:'运行程序',input:''}];
+        const updateFiles=bindCourseFileNavigation(content.querySelector('.course-rust-workbench'));
+        let previewChecks;
+        const renderRun=checks=>{
+          previewChecks=checks;
+          const state={cases:sample,casesMode:step.casesMode,fileDraft:{checks}};
+          content.querySelector('[data-file-results]').innerHTML=rustFileResults(state,true);
+          updateFiles(state);
+        };
+        updateFiles({cases:sample,casesMode:step.casesMode});
+        editor.addEventListener('input',()=>{if(previewChecks)renderRun();});
         content.querySelector('[data-preview-run]').onclick=()=>perform(async()=>{
           const {checks}=await request(program?'preview-program':'preview-rust-files',{cases,runtime:step.runtime,reference:editor.value});
-          content.querySelector('[data-file-results]').innerHTML=rustFileResults({cases:cases.length?cases:[{name:'运行程序',input:''}],
-            casesMode:step.casesMode,fileDraft:{checks}},true);
+          renderRun(checks);
           status('预览运行完成。');
         },'正在编译并运行预览代码…');
       }
@@ -748,10 +757,11 @@ function showTeacher(content,initial,perform,status) {
         <p class="muted">学员提交作品后，教师可以标记未通过的验收项。</p>`:codeFields(step,index)}
         ${['manual','code'].includes(step.kind)&&step.role!=='transfer'&&step.origin?.role!=='transfer'?`${aiField(index,'knowledge','知识点讲解',`<textarea id="field-knowledge-${index}" class="text-field" name="knowledge${index}" maxlength="2000" rows="3">${esc(step.knowledge)}</textarea>`)}
           ${aiField(index,'codeExample',step.activity==='debug'?'待修复代码':'代码示例',`<textarea id="field-codeExample-${index}" class="text-field" name="codeExample${index}" maxlength="4000" rows="4" spellcheck="false">${esc(step.codeExample)}</textarea>`)}`:''}
-        ${step.kind==='manual'?`</section><section class="course-author-files"><nav aria-label="工作区文件"><strong>文件</strong>
-          <div>${esc(step.casesMode==='rust-files'?'main.rs':model.runtimes?.[step.runtime]?.filename||'起始代码')}</div>
-          ${step.casesMode==='rust-files'?'<div>input.txt · 见用例</div><div>output.txt · 由运行生成</div>':''}</nav>
-          <div>${programSourceEditor('taskStarter'+index,'起始代码',step.starter||'',`name="taskStarter${index}" maxlength="12000"`,12)}</div></section></div>
+        ${step.kind==='manual'?`</section><section class="course-author-files" data-author-files="${index}">
+          ${courseFileTree(step.casesMode==='rust-files'?'main.rs':model.runtimes?.[step.runtime]?.filename||'起始代码',step.casesMode==='rust-files')}
+          <div class="course-author-source"><div data-file-source>
+          ${programSourceEditor('taskStarter'+index,'起始代码',step.starter||'',`name="taskStarter${index}" maxlength="12000"`,12)}
+          </div>${courseFileViewer()}</div></section></div>
         <details class="course-case-editor"><summary>验收 · 测试用例与试跑</summary>
           ${step.casesMode&&model.rustFiles?`<div data-file-check-choice ${step.casesMode==='rust-files'||step.runtime==='rust'?'':'hidden'}>
             <label>检查内容<select class="text-field" name="casesMode${index}" ${step.casesMode==='rust-files'||step.runtime==='rust'?'':'disabled'}>
@@ -923,6 +933,30 @@ function showTeacher(content,initial,perform,status) {
       };
     });
     form.querySelectorAll('[data-case-list]').forEach(list=>bindCourseCases(list,form));
+    const authorFiles=new Map();
+    form.querySelectorAll('[data-author-files]').forEach(workspace=>{
+      const index=workspace.dataset.authorFiles;
+      const backing=form.elements.namedItem('cases'+index);
+      const mode=form.elements.namedItem('casesMode'+index);
+      const editor=workspace.closest('[data-course-step]').querySelector('.course-case-editor');
+      const update=bindCourseFileNavigation(workspace);
+      const drawFiles=checks=>{
+        let cases=[];
+        try {
+          const value=JSON.parse(backing.value||'[]');
+          if(Array.isArray(value))cases=value;
+        }catch {}
+        const casesMode=mode?.value??plan.steps[index].casesMode;
+        update({cases,casesMode,fileDraft:{checks}},true);
+      };
+      authorFiles.set(index,drawFiles);
+      backing.addEventListener('input',()=>drawFiles());
+      backing.addEventListener('change',()=>drawFiles());
+      mode?.addEventListener('change',()=>drawFiles());
+      form.elements.namedItem('runtime'+index)?.addEventListener('change',()=>drawFiles());
+      editor.querySelector('[data-case-reference]').addEventListener('input',()=>drawFiles());
+      drawFiles();
+    });
     form.querySelectorAll('textarea[data-case-reference],textarea[data-case-incorrect],textarea[data-trial-code],textarea[name^="starter"],textarea[name^="taskStarter"],textarea[name^="codeExample"]')
       .forEach(bindCodeEditor);
     form.querySelectorAll('[data-case-trial]').forEach(button=>{
@@ -944,6 +978,7 @@ function showTeacher(content,initial,perform,status) {
         const action=mode==='rust-files'?'trial-rust-files':mode==='program'?'trial-program':'trial-cases';
         perform(async()=>{
           const run=await request(action,{cases,runtime,reference,incorrect});
+          authorFiles.get(index)?.(run.reference);
           const assignment={cases,casesMode:mode};
           for(const type of ['reference','incorrect']){
             editor.querySelector('[data-trial-results="'+type+'"]').innerHTML=rustFileResults({...assignment,fileDraft:{checks:run[type]}});
@@ -1112,7 +1147,7 @@ function showTeacher(content,initial,perform,status) {
     };
     form.onclick=event=>{
       const button=event.target.closest('button');
-      if(!button||button.hasAttribute('data-open-step')||button.type==='submit'||button.closest('[data-card-ai],.course-lesson-draft,.course-case-editor')||button.hasAttribute('popovertarget'))return;
+      if(!button||button.hasAttribute('data-open-step')||button.type==='submit'||button.closest('[data-course-files],[data-card-ai],.course-lesson-draft,.course-case-editor')||button.hasAttribute('popovertarget'))return;
       if(button.hasAttribute('data-try-code')){
         const row=button.closest('li');
         const output=row.querySelector('[data-trial-result]');
@@ -1268,28 +1303,83 @@ function programSourceEditor(id,label,source,attributes,rows=18) {
     <textarea id="${id}" class="text-field" rows="${rows}" spellcheck="false" ${attributes}>${esc(source)}</textarea>`;
 }
 
-function bindCourseFileNavigation(root) {
-  const tree=root.querySelector('[data-course-files]');
-  if(!tree)return;
+function courseFileTree(filename,files) {
+  return `<nav class="course-file-tree" data-course-files aria-label="项目文件">
+    <strong>项目文件</strong>
+    <button type="button" class="course-file-button" data-open-file="source" aria-pressed="true">${esc(filename)}</button>
+    <button type="button" class="course-file-button" data-open-file="input" aria-pressed="false" ${files?'':'hidden'}>input.txt</button>
+    <button type="button" class="course-file-button" data-open-file="output" aria-pressed="false" ${files?'':'hidden'}>output.txt</button>
+  </nav>`;
+}
+
+function courseFileViewer() {
+  return `<section class="course-file-viewer" data-file-viewer hidden>
+    <header><strong data-file-name></strong><label>用例<select class="text-field" data-file-case></select></label></header>
+    <p data-file-note role="status"></p><pre class="pi-log" data-file-text></pre>
+    <details data-file-expected hidden><summary>预期输出</summary><pre class="pi-log"></pre></details>
+  </section>`;
+}
+
+function bindCourseFileNavigation(workspace) {
+  const tree=workspace.querySelector('[data-course-files]');
+  if(!tree)return ()=>{};
+  const source=workspace.querySelector('[data-file-source]');
+  const viewer=workspace.querySelector('[data-file-viewer]');
+  const select=viewer.querySelector('[data-file-case]');
+  const note=viewer.querySelector('[data-file-note]');
+  const text=viewer.querySelector('[data-file-text]');
+  const expected=viewer.querySelector('[data-file-expected]');
+  let file='source',index=0,cases=[],checks,teacher=false;
+
+  function draw() {
+    source.hidden=file!=='source';
+    viewer.hidden=file==='source';
+    if(viewer.hidden)return;
+    const item=cases[index];
+    const value=file==='input'?item?.input:checks?.[index]?.actual;
+    viewer.querySelector('[data-file-name]').textContent=file==='input'?'input.txt':'output.txt';
+    text.hidden=value===undefined;
+    text.textContent=value??'';
+    note.textContent=!item?'暂无用例。':value===''?'空文件。':value!==undefined?'':
+      checks?.[index]?.reason|| (teacher?'运行参考实现后显示实际输出。':'编译运行后显示实际输出。');
+    expected.hidden=!(teacher&&file==='output'&&typeof item?.expected==='string');
+    expected.querySelector('pre').textContent=item?.expected??'';
+  }
+
+  function show(next) {
+    file=next;
+    tree.querySelectorAll('[data-open-file]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.openFile===file));
+    });
+    draw();
+  }
   tree.onclick=event=>{
-    const button=event.target.closest('button');
-    if(!button)return;
-    const target=root.querySelector(button.dataset.target);
-    if(!target)return;
-    const detail=target.closest('details');
-    if(detail)detail.open=true;
-    target.focus();
+    const button=event.target.closest('[data-open-file]');
+    if(!button||button.hidden)return;
+    show(button.dataset.openFile);
+  };
+  source.addEventListener('invalid',()=>show('source'),true);
+  select.onchange=()=>{
+    index=Number(select.value);
+    draw();
+  };
+  return (state,author=false)=>{
+    ({cases}=state);
+    checks=state.submission?.status==='pending'?state.submission.checks:state.fileDraft?.checks;
+    teacher=author;
+    index=Math.min(index,Math.max(0,cases.length-1));
+    select.replaceChildren(...cases.map((item,number)=>new Option(item?.name||'用例 '+(number+1),number)));
+    select.value=index;
+    select.disabled=cases.length===0;
+    const files=state.casesMode==='rust-files';
+    tree.querySelectorAll('[data-open-file]:not([data-open-file="source"])').forEach(button=>{button.hidden=!files;});
+    show(files?file:'source');
   };
 }
 
 function rustFileWorkbench(assignment,source,pending,actions) {
   return `<div class="course-rust-workbench ${assignment.casesMode==='rust-files'?'course-workspace-with-files':''}">
-    ${assignment.casesMode==='rust-files'?`<nav class="course-file-tree" data-course-files aria-label="项目文件">
-      <strong>项目文件</strong>
-      <button type="button" data-target="#course-rust-source">main.rs <small>代码</small></button>
-      <button type="button" data-target="[data-run-input]">input.txt <small>输入</small></button>
-      <button type="button" data-target="[data-run-output]">output.txt <small>生成</small></button>
-    </nav>`:''}
+    ${assignment.casesMode==='rust-files'?courseFileTree('main.rs',true):''}
     <div class="course-workbench-editor">
       ${assignment.coachAvailable?`<button type="button" class="course-editor-coach" popovertarget="course-editor-coach">✦ AI 提示</button>
         <section id="course-editor-coach" class="course-card-ai" popover aria-labelledby="course-editor-coach-title">
@@ -1301,8 +1391,9 @@ function rustFileWorkbench(assignment,source,pending,actions) {
           <ol data-coach-steps aria-live="polite"></ol>
           <div data-coach-scaffold-result aria-live="polite"></div>
         </section>`:''}
-      ${programSourceEditor('course-rust-source',assignment.runtime?.filename||'main.rs',source,
-      `name="response" maxlength="12000" required ${pending?'readonly':''}`)}
+      <div data-file-source>${programSourceEditor('course-rust-source',assignment.runtime?.filename||'main.rs',source,
+      `name="response" maxlength="12000" required ${pending?'readonly':''}`)}</div>
+      ${assignment.casesMode==='rust-files'?courseFileViewer():''}
       ${actions?`<div class="actions">${actions}</div>`:''}</div>
     <section class="course-workbench-results"><h3>输入、输出与验收</h3>
       <div data-file-results aria-live="polite">${rustFileResults(assignment,true)}</div></section>
@@ -1421,10 +1512,11 @@ function showStudent(content,model,perform,status) {
     if(focus)content.querySelector('h2')?.focus();
     const form=content.querySelector('form');
     if(!form)return;
+    const updateFiles=running?bindCourseFileNavigation(content.querySelector('.course-rust-workbench')):()=>{};
+    if(running)updateFiles(assignment);
     if(running&&!pending){
       const editor=form.elements.response;
       const codeEditor=bindCodeEditor(editor);
-      bindCourseFileNavigation(content);
       const coach=form.querySelector('#course-editor-coach');
       if(coach){
         const ask=(mode,step)=>request('coach-program',{id:assignment.id,revision:assignment.revision,mode,step,code:editor.value});
@@ -1469,7 +1561,11 @@ function showStudent(content,model,perform,status) {
       }
       editor.addEventListener('input',()=>{
         const results=content.querySelector('[data-file-results]');
-        if(assignment.fileDraft?.checks)results.innerHTML=rustFileResults({...assignment,fileDraft:undefined},true);
+        if(assignment.fileDraft?.checks){
+          const state={...assignment,fileDraft:undefined};
+          results.innerHTML=rustFileResults(state,true);
+          updateFiles(state);
+        }
       });
     }
     form.onsubmit=event=>{
@@ -1484,6 +1580,7 @@ function showStudent(content,model,perform,status) {
         assignment=await request(action,{id:assignment.id,revision:assignment.revision,...fields});
         if(['try-rust-files','save-rust-files'].includes(action)){
           content.querySelector('[data-file-results]').innerHTML=rustFileResults(assignment,true);
+          updateFiles(assignment);
           status(action==='try-rust-files'?'运行完成。':'代码已保存。');
           return;
         }
